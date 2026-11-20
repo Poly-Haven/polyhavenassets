@@ -15,10 +15,15 @@ _bl_description = "Choose between the available texture resolutions for this ass
 
 def _draw(self, context, asset):
     asset_id = is_ph_asset(context, asset)
+    info = get_asset_info(context, asset_id)
+    if not info or "files" not in info:
+        # e.g. a locked early-access placeholder made by the v2 extension in a shared library
+        self.layout.label(text="No files for this asset yet")
+        return
     if isinstance(asset, bpy.types.World):
-        files = get_asset_info(context, asset_id)["files"]["hdri"]
+        files = info["files"]["hdri"]
     else:
-        files = get_asset_info(context, asset_id)["files"]["blend"]
+        files = info["files"]["blend"]
     sorted_resolutions = sorted(files.keys(), key=lambda x: int(x[:-1]))
 
     asset_lib_path = abspath(get_asset_lib(context).path)

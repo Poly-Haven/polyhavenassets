@@ -47,6 +47,11 @@ def update_asset(context, slug, info, lib_dir, revalidate, dry_run=False):
                 log.error(error)
                 do_download = True
                 old_info = {}
+        if old_info.get("locked"):
+            # A locked early-access placeholder made by the v2 extension in a shared library. This add-on
+            # only lists the asset when it can download it, so replace the placeholder with the real thing.
+            log.info(f"{slug} is a locked placeholder, downloading")
+            do_download = True
         fields_to_compare = ["files_hash", "categories", "tags", "authors", "name"]
         for field in fields_to_compare:
             if field not in old_info or old_info[field] != info[field]:
