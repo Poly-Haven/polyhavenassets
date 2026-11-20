@@ -33,6 +33,7 @@ import logging
 from bpy.app.handlers import persistent
 from .utils.check_for_new_assets import check_for_new_assets
 from .utils.news import check_news
+from .utils.blender_support import draw_unsupported_warning
 from . import ephemeral
 
 log = logging.getLogger(__name__)
@@ -85,6 +86,7 @@ class PHAPreferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
+        draw_unsupported_warning(layout)
         row = layout.row()
         row.prop(self, "disable_ssl_verify")
         op = row.operator("pha.pull_from_polyhaven", text="Revalidate All Assets")

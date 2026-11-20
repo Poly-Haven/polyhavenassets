@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from ..utils.abspath import abspath
+from ..utils.asset_paths import find_asset_dir
 from ..utils.download_file import download_file
 
 
@@ -29,9 +30,10 @@ def update_image(img, asset_id, res, lib_path, info, dry_run=False):
     Update image with new resolution.
     If dry_run is True, return a boolean indicating whether the image exists.
     """
-    rel_path = abspath(img.filepath).relative_to(lib_path.resolve() / asset_id).as_posix()
+    folder = find_asset_dir(lib_path, asset_id, info["type"]) or lib_path / asset_id
+    rel_path = abspath(img.filepath).relative_to(folder.resolve()).as_posix()
     new_path, file_info = get_matching_resolutions(info, res, rel_path)
-    new_path = lib_path / asset_id / new_path
+    new_path = folder / new_path
     if not new_path.exists():
         if dry_run:
             return False

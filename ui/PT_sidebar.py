@@ -4,6 +4,7 @@ import logging
 from .. import ephemeral
 from .. import icons
 from ..utils.dpi_factor import dpi_factor
+from ..utils.blender_support import draw_unsupported_warning
 from ..utils.early_access import early_access
 from .. import addon_updater_ops
 
@@ -99,6 +100,8 @@ class PHA_PT_sidebar(bpy.types.Panel):
     def draw(self, context):
         addon_updater_ops.check_for_update_background()
         layout = self.layout
+
+        draw_unsupported_warning(layout)
 
         if ephemeral.recently_downloaded:
             box = layout.box()

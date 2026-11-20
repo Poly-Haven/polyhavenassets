@@ -13,6 +13,7 @@ from ..utils.download_file import download_file
 from ..utils.get_asset_lib import get_asset_lib
 from ..utils.get_asset_list import get_asset_list
 from ..utils.abspath import abspath
+from ..utils.asset_paths import asset_dir
 from ..utils import progress
 from .. import __package__ as base_package
 
@@ -28,7 +29,8 @@ def update_asset(context, slug, info, lib_dir, revalidate, dry_run=False):
         return (None, None)
 
     do_download = False
-    info_fp = lib_dir / slug / "info.json"
+    folder = asset_dir(lib_dir, slug, info["type"])
+    info_fp = folder / "info.json"
     asset_exists = info_fp.exists()
     if not asset_exists and not revalidate:
         # Download new assets, but only if we're not revalidating.
@@ -54,7 +56,7 @@ def update_asset(context, slug, info, lib_dir, revalidate, dry_run=False):
     if do_download:
         if dry_run:
             return (None, False)
-        error = download_asset(slug, info, lib_dir, info_fp)
+        error = download_asset(slug, info, folder, info_fp)
         if error:
             return (error, None)
         else:
@@ -64,7 +66,7 @@ def update_asset(context, slug, info, lib_dir, revalidate, dry_run=False):
     return (None, None)
 
 
-def download_asset(slug, info, lib_dir, info_fp):
+def download_asset(slug, info, folder, info_fp):
     prefs = bpy.context.preferences.addons[base_package].preferences
     url = f"https://api.polyhaven.com/files/{slug}"
     verify_ssl = not prefs.disable_ssl_verify
@@ -89,7 +91,7 @@ def download_asset(slug, info, lib_dir, info_fp):
     if bpy.context.window_manager.pha_props.progress_cancel:
         return f"Cancelled {slug}"
 
-    thumbnail_file = lib_dir / slug / "thumbnail.webp"
+    thumbnail_file = folder / "thumbnail.webp"
     # The API's own URL rather than one built here. It carries the asset's img_version, so whenever
     # this runs it gets the current render rather than a year-stale cached one, and an explicit
     # format=webp, so the bytes always match the .webp filename above. A URL without it got
@@ -118,13 +120,13 @@ def download_asset(slug, info, lib_dir, info_fp):
 
     if info["type"] > 0:  # Textures and models
         blend = info["files"]["blend"][res]["blend"]
-        blend_file = lib_dir / slug / f"{slug}.blend"
+        blend_file = folder / f"{slug}.blend"
         executor = ThreadPoolExecutor(max_workers=10)
         threads = []
         t = executor.submit(download_file, blend["url"], blend_file, blend["md5"])
         threads.append(t)
         for sub_path, incl in blend["include"].items():
-            t = executor.submit(download_file, incl["url"], lib_dir / slug / sub_path, incl["md5"])
+            t = executor.submit(download_file, incl["url"], folder / sub_path, incl["md5"])
             threads.append(t)
         while any(t._state != "FINISHED" for t in threads):
             sleep(0.1)  # Block until all downloads are complete
@@ -136,7 +138,7 @@ def download_asset(slug, info, lib_dir, info_fp):
         mark_asset(blend_file, slug, info, thumbnail_file)
     else:  # HDRIs
         url = info["files"]["hdri"][res]["hdr"]["url"]
-        hdr_file = lib_dir / slug / Path(url).name
+        hdr_file = folder / Path(url).name
         error = download_file(url, hdr_file, info["files"]["hdri"][res]["hdr"]["md5"])
         if bpy.context.window_manager.pha_props.progress_cancel:
             return f"Cancelled {slug}"
