@@ -153,7 +153,7 @@ class PHA_PT_sidebar(bpy.types.Panel):
             paragraph(
                 (
                     "Please support our work by purchasing this add-on on the "
-                    "Blender Market or by supporting us on Patreon."
+                    "Superhive or by supporting us on Patreon."
                 ),
                 sidebar_width,
                 col,
