@@ -27,6 +27,9 @@ from . import operators  # noqa: E402
 from . import icons  # noqa: E402
 from . import addon_updater_ops  # noqa: E402
 from . import props  # noqa: E402
+from .ui import prefs_bulk_delete  # noqa: E402
+from .operators import bulk_download  # noqa: E402
+from .utils import download_stream  # noqa: E402
 
 import bpy
 import threading
@@ -93,6 +96,8 @@ class PHAPreferences(bpy.types.AddonPreferences):
         op = row.operator("pha.pull_from_polyhaven", text="Revalidate All Assets")
         op.asset_type = "all"
         op.revalidate = True
+
+        prefs_bulk_delete.draw_bulk_delete(layout, context)
 
         ui.prefs_lib_reminder.prefs_lib_reminder(self, context)
 
@@ -171,6 +176,9 @@ def register():
                         "\nPlease try restart Blender, or report this issue to us"
                     ) from None
 
+    prefs_bulk_delete.register()
+    bulk_download.register()
+
     prefs_panel = asset_libraries_prefs_panel()
     if prefs_panel is not None:
         prefs_panel.append(ui.prefs_lib_reminder.prefs_lib_reminder)
@@ -186,6 +194,7 @@ def register():
 
 
 def unregister():
+    download_stream.cancel_all()
     addon_updater_ops.unregister()
     icons.previews_unregister()
 
@@ -206,6 +215,9 @@ def unregister():
 
     for cls in reversed(classes):
         unregister_class(cls)
+
+    bulk_download.unregister()
+    prefs_bulk_delete.unregister()
 
     props.unregister()
 

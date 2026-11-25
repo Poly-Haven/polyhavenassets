@@ -1,6 +1,7 @@
 """The add-on enables, disables and enables again cleanly, including props.register / props.unregister (WP0)."""
 
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,5 +27,36 @@ def test_enable_disable_enable():
     check(hasattr(bpy.types, "PHA_PT_asset_hdri"), "panels registered again after re-enable")
 
 
+def pha_names():
+    return sorted(n for n in dir(bpy.types) if n.startswith("PHA_"))
+
+
+def test_bulk_pieces_register_and_reload():
+    """Bulk Download and Bulk Delete register with the add-on, leave nothing behind on disable, and survive Reload Scripts."""
+    fixtures.setup_library(fixtures.HDRI)
+    fixtures.load_addon()
+    names = pha_names()
+    for name in (
+        "PHA_OT_bulk_download", "PHA_OT_bulk_download_job", "PHA_OT_bulk_download_prepare", "PHA_OT_bulk_download_reset",
+        "PHA_OT_bulk_delete", "PHA_OT_bulk_delete_scan", "PHA_OT_bulk_delete_confirm", "PHA_OT_bulk_delete_run", "PHA_UL_bulk_assets",
+    ):
+        check(name in names, f"{name} registered on enable")
+    props = bpy.context.window_manager.pha_props.bl_rna.properties
+    check("bulk_download" in props and "bulk_delete" in props, "bulk_download and bulk_delete live on pha_props")
+    addon_utils.disable(fixtures.PACKAGE, default_set=True)
+    check(not pha_names(), "no PHA_ class left after disable", str(pha_names()))
+    check(not hasattr(bpy.types.WindowManager, "pha_props"), "pha_props gone after disable")
+    for round_ in (1, 2):
+        addon_utils.enable(fixtures.PACKAGE, default_set=True)
+        check(pha_names() == names, f"same classes after enable {round_}")
+        bpy.ops.script.reload()
+        check(pha_names() == names, f"same classes after Reload Scripts {round_}")
+        props = bpy.context.window_manager.pha_props.bl_rna.properties
+        check("bulk_download" in props and "bulk_delete" in props, f"bulk properties after Reload Scripts {round_}")
+    addon_utils.disable(fixtures.PACKAGE, default_set=True)
+    check(not pha_names(), "no PHA_ class left after the final disable")
+    check([t.name for t in threading.enumerate()] == ["MainThread"], "no thread left behind", str(threading.enumerate()))
+
+
 if __name__ == "__main__":
-    fixtures.run(test_enable_disable_enable)
+    fixtures.run(test_enable_disable_enable, test_bulk_pieces_register_and_reload)
