@@ -8,7 +8,7 @@ the Properties editor. When no pointer is set they fall back to the context memb
 
 import bpy
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 from .abspath import abspath
@@ -36,11 +36,21 @@ class Target:
     kind: str  # HDRI | TEXTURE | MODEL
     asset_id: str  # slug
     id: Optional[bpy.types.ID]  # World | Material | Collection (instanced / appended model) | None
-    materials: list = field(default_factory=list)  # TEXTURE: [mat]; MODEL: every material from this asset's blend
+    blend: Optional[Path] = None  # the asset's blend in the library (MODEL: how its materials are found)
     instance: Optional[bpy.types.Object] = None  # MODEL via collection instance: the empty (for LOD + Edit Asset)
     editable: bool = True  # False if linked / library override / no local data
     reason: str = ""  # why not editable, shown in the panel
     source: str = "material"  # "selection" | "material" | "world" | "asset_browser"
+
+    @property
+    def materials(self) -> list:
+        """TEXTURE: [mat]. MODEL: every local material from this asset's blend. Looked up on access only, because
+        it scans every material in the file; polls and draws must never touch it."""
+        if self.kind == TEXTURE:
+            return [self.id]
+        if self.kind == MODEL and self.blend is not None:
+            return materials_of_asset(self.blend)
+        return []
 
 
 # --- Identity -------------------------------------------------------------------------------------------------
@@ -112,9 +122,9 @@ def asset_id_of(context, id, allow_linked=False) -> str:
 
 
 def materials_of_asset(blend_path: Path) -> list:
-    """Every material in this file that came from this asset's blend. That is how a model's asset is defined in
+    """Every local material in this file that came from this asset's blend (not linked ones, nor overrides). That is how a model's asset is defined in
     a file, whether it is instanced, appended or made real (and how its images are already shared)."""
-    return [mat for mat in bpy.data.materials if asset_blend_of(mat) == blend_path]
+    return [mat for mat in bpy.data.materials if not is_linked(mat) and asset_blend_of(mat) == blend_path]
 
 
 _TYPE_CACHE = {}
@@ -126,6 +136,8 @@ def asset_type(context, slug):
     if type_ is None:
         info = get_asset_info(context, slug)
         if info and "type" in info:
+            if len(_TYPE_CACHE) > 4096:
+                _TYPE_CACHE.clear()
             type_ = _TYPE_CACHE[slug] = info["type"]
     return type_
 
@@ -143,7 +155,7 @@ def resolve_world(context, world, source="world", allow_linked=False) -> Optiona
     if not asset_id:
         return None
     editable, reason = _editable(world)
-    return Target(HDRI, asset_id, world, [], None, editable, reason, source)
+    return Target(HDRI, asset_id, world, None, None, editable, reason, source)
 
 
 def resolve_material(context, material, source="material", allow_linked=False) -> Optional[Target]:
@@ -152,14 +164,10 @@ def resolve_material(context, material, source="material", allow_linked=False) -
     if not asset_id:
         return None
     kind = KIND_OF_TYPE.get(asset_type(context, asset_id))
-    if kind == TEXTURE:
-        materials = [material]
-    elif kind == MODEL:
-        materials = materials_of_asset(asset_blend_of(material))
-    else:
+    if kind not in (TEXTURE, MODEL):
         return None
     editable, reason = _editable(material)
-    return Target(kind, asset_id, material, materials, None, editable, reason, source)
+    return Target(kind, asset_id, material, asset_blend_of(material), None, editable, reason, source)
 
 
 def resolve_collection(context, collection, instance=None, source="selection", allow_linked=False):
@@ -168,8 +176,7 @@ def resolve_collection(context, collection, instance=None, source="selection", a
     if not asset_id:
         return None
     editable, reason = _editable(collection)
-    materials = materials_of_asset(asset_blend_of(collection))
-    return Target(MODEL, asset_id, collection, materials, instance, editable, reason, source)
+    return Target(MODEL, asset_id, collection, asset_blend_of(collection), instance, editable, reason, source)
 
 
 def resolve_id(context, id, instance=None, source="material", allow_linked=True):
@@ -201,7 +208,13 @@ def resolve_item_target(context, obj=None, allow_linked=True) -> Optional[Target
         if target:
             return target
 
-    for collection in obj.users_collection:
+    # obj.users_collection scans every object in the scene collection; looking in our collections instead costs
+    # one lookup per collection that came from a blend, whatever the number of objects
+    for collection in bpy.data.collections:
+        if collection.library_weak_reference is None and collection.library is None:
+            continue
+        if collection.objects.get(obj.name) != obj:
+            continue
         target = resolve_collection(context, collection, None, "selection", allow_linked)
         if target:
             return target

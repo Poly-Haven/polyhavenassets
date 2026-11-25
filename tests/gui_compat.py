@@ -227,6 +227,7 @@ def step_panel_check():
     screenshot("panel")
 
 
+DIALOG_OK = (1095, 639)  # set from the screenshot of the dialog
 H = 900  # window height; the layout below is for --window-geometry 100 100 1500 900 (screen y is top-down)
 
 
@@ -280,6 +281,40 @@ def step_undo_check_undone():
 
 def step_undo_check_redone():
     check(has_undo_node(), "Ctrl+Shift+Z brought it back")
+
+
+def step_dialog_open():
+    """Check 6: does the panel's pointer survive into the displacement dialog's execute (3D view: no context.material)?"""
+    mod = fixtures.addon_module("operators.tex_displacement_setup")
+    state["dialog_seen"] = seen = []
+    original = mod.context_material
+
+    def spy(context):
+        seen.append((getattr(context, "pha_target_id", None) is not None, getattr(context, "material", None) is not None))
+        return original(context)
+
+    mod.context_material = spy
+    click(1150, H - 514)  # Set up displacement...
+
+
+def step_dialog_shot():
+    screenshot("dialog")
+
+
+def step_dialog_hover():
+    window().event_simulate(type="MOUSEMOVE", value="NOTHING", x=DIALOG_OK[0], y=H - DIALOG_OK[1])
+
+
+def step_dialog_ok():
+    click(DIALOG_OK[0], H - DIALOG_OK[1])
+
+
+def step_dialog_check():
+    plane = bpy.data.objects[f"{fixtures.TEXTURE}_plane"]
+    types = [m.type for m in plane.modifiers]
+    check("SUBSURF" in types, "displacement dialog's execute set up the panel's material from the Item tab", str(types))
+    seen = state["dialog_seen"]
+    log(f"INFO dialog calls (pointer, context.material): {seen}")
 
 
 def step_properties_setup():
@@ -371,6 +406,11 @@ def start():
         (1.0, step_undo_check_set),
         (1.0, step_undo_check_undone),
         (1.0, step_undo_check_redone),
+        (1.0, step_dialog_open),
+        (1.0, step_dialog_shot),
+        (0.5, step_dialog_hover),
+        (1.0, step_dialog_ok),
+        (1.5, step_dialog_check),
         (1.0, step_properties_setup),
         (1.0, step_properties_tab("MATERIAL")),
         (1.0, step_properties_check("MATERIAL", "TEXTURE")),

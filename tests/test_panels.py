@@ -39,12 +39,32 @@ def labels(layout):
     return found
 
 
+def plain(summary):
+    """JSON-safe: anything that is not text or a number (property owners, IDs) is reduced to its type name."""
+    out = []
+    for entry in summary:
+        out.append([x if isinstance(x, (str, int, float, bool, type(None))) else type(x).__name__ if not isinstance(x, tuple) else list(x) for x in entry])
+    return out
+
+
 def record(name, result):
     if result is None:
         DUMP[name] = None
         return
     header, body = result
-    DUMP[name] = {"header": header.summary(), "body": body.summary()}
+    DUMP[name] = {"header": plain(header.summary()), "body": plain(body.summary())}
+
+
+def record_progress(name, panel_class, **members):
+    """The header while a download is running (progress bar and cancel button instead of the menus)."""
+    props = bpy.context.window_manager.pha_props
+    props.progress_total, props.progress_percent, props.progress_word = 10, 40, "Downloading"
+    try:
+        result = draw_panel(panel_class, **members)
+        record(name, result)
+        check(result is not None and not menus(result[0]) and "pha.cancel_download" in ops(result[0]), f"{name}: header shows progress, no menus", str(result and result[0].summary()))
+    finally:
+        props.progress_total = 0
 
 
 INFO_OPS = ["wm.url_open", "wm.url_open", "wm.url_open"]  # View on polyhaven.com, Support us! (+ sponsors / GPS)
@@ -55,6 +75,7 @@ def test_hdri_panel():
     world = fixtures.append_hdri()
     result = draw_panel("PHA_PT_asset_hdri", world=world)
     record("hdri", result)
+    record_progress("hdri_progress", "PHA_PT_asset_hdri", world=world)
     check(result is not None, "HDRI panel polls true for an HDRI world")
     header, body = result
     check(f"Asset: {fixtures.HDRI}" in labels(header), "HDRI header shows the slug")
@@ -75,6 +96,7 @@ def test_texture_panels():
     for cls in ("PHA_PT_asset_texture_eevee", "PHA_PT_asset_texture_cycles"):
         result = draw_panel(cls, material=material, object=plane)
         record(cls, result)
+        record_progress(cls + "_progress", cls, material=material, object=plane)
         check(result is not None, f"{cls} polls true for a texture")
         header, body = result
         check(menus(header) == [("PHA_MT_resolution_switch_texture", "1K")], f"{cls} header menu", str(menus(header)))
@@ -93,6 +115,7 @@ def test_model_panels():
     col, empty = fixtures.append_model(fixtures.MODEL_LOD, collection="flower_gazania_LOD0")
     result = draw_panel("PHA_PT_asset_model", object=empty)
     record("model_lod", result)
+    record_progress("model_lod_progress", "PHA_PT_asset_model", object=empty)
     check(result is not None, "model panel polls true for an instance of one of our collections")
     header, body = result
     check(
@@ -120,6 +143,7 @@ def test_model_panels():
     for cls in ("PHA_PT_asset_model_eevee", "PHA_PT_asset_model_cycles"):
         result = draw_panel(cls, material=mat, object=real[0])
         record(cls, result)
+        record_progress(cls + "_progress", cls, material=mat, object=real[0])
         check(result is not None, f"{cls} polls true for a made-real model's material")
         header, body = result
         check(menus(header) == [("PHA_MT_resolution_switch_texture", "1K")], f"{cls} header menu", str(menus(header)))
@@ -140,6 +164,19 @@ def test_context_pointers_set():
     check(pointers == [("pha_target_id", world)], "body sets pha_target_id", str(pointers))
 
 
+def test_parity_with_v1_2_4():
+    """The draw calls are the same as those recorded from the Release v1.2.4 code (commit abdc9ee), kept in
+    tests/baseline_draws.json. Regenerate only from that commit: PHA_DUMP_DRAWS=<file> on an extracted checkout."""
+    baseline = json.loads((Path(__file__).resolve().parent / "baseline_draws.json").read_text())
+    check(set(baseline) == set(DUMP), "same panels recorded as in the baseline", f"{sorted(set(baseline) ^ set(DUMP))}")
+    for name, expected in baseline.items():
+        check(plain_roundtrip(DUMP.get(name)) == expected, f"{name}: draw calls identical to v1.2.4")
+
+
+def plain_roundtrip(value):
+    return json.loads(json.dumps(value, default=str))
+
+
 def finish_and_dump():
     path = os.environ.get("PHA_DUMP_DRAWS")
     if path:
@@ -150,4 +187,4 @@ if __name__ == "__main__":
     import atexit
 
     atexit.register(finish_and_dump)
-    fixtures.run(test_hdri_panel, test_texture_panels, test_model_panels, test_context_pointers_set)
+    fixtures.run(test_hdri_panel, test_texture_panels, test_model_panels, test_context_pointers_set, test_parity_with_v1_2_4)

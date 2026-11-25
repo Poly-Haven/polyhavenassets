@@ -68,12 +68,12 @@ class PHA_OT_tex_displacement_setup(bpy.types.Operator):
         return list(set(recursive_search(node, node_type)))
 
     @classmethod
-    def setup_render_displacement(self, context):
+    def setup_render_displacement(self, context, material=None):
         using_cycles = context.scene.render.engine == "CYCLES"
         if using_cycles:
             if bpy.app.version < (5, 0, 0):  # Displacement no longer experimental in 5.0
                 context.scene.cycles.feature_set = "EXPERIMENTAL"
-        objects = tex_users(context, context_material(context))
+        objects = tex_users(context, material or context_material(context))
         for obj in objects:
             if using_cycles:
                 if hasattr(obj.cycles, "use_adaptive_subdivision"):  # Moved from obj to modifier props in 5.0
@@ -93,9 +93,9 @@ class PHA_OT_tex_displacement_setup(bpy.types.Operator):
         return {"FINISHED"}
 
     @classmethod
-    def setup_mesh_displacement(self, context, subdivisions=6):
+    def setup_mesh_displacement(self, context, subdivisions=6, material=None):
         """Add subdiv & a displacement modifiers to *physically* displace the mesh"""
-        material: bpy.types.Material = context_material(context)
+        material: bpy.types.Material = material or context_material(context)
         objects = tex_users(context, material)
         if hasattr(material, "displacement_method"):
             material.displacement_method = "BUMP"  # 4.1+ compatibility
@@ -188,18 +188,21 @@ class PHA_OT_tex_displacement_setup(bpy.types.Operator):
             col.prop(self, "displacement_subdivisions")
 
     def invoke(self, context, event):
+        # Remember the target: the dialog's execute may not see the panel's context pointer
+        self.material_name = getattr(context_material(context), "name", "")
         self.displacement_method = _ADAPTIVE if context.scene.render.engine == "CYCLES" else _STATIC
         return context.window_manager.invoke_props_dialog(self, width=round(350 * dpi_factor()))
 
     def execute(self, context):
+        material = context_material(context) or bpy.data.materials.get(getattr(self, "material_name", ""))
         using_cycles = context.scene.render.engine == "CYCLES"
         if using_cycles:
             if self.displacement_method == _ADAPTIVE:
-                return self.setup_render_displacement(context)
+                return self.setup_render_displacement(context, material)
             elif self.displacement_method == _STATIC:
-                return self.setup_mesh_displacement(context, subdivisions=self.displacement_subdivisions)
+                return self.setup_mesh_displacement(context, subdivisions=self.displacement_subdivisions, material=material)
         else:  # EEVEE
             if self.eevee_displacement_method == _MATERIAL:
-                return self.setup_render_displacement(context)
+                return self.setup_render_displacement(context, material)
             elif self.eevee_displacement_method == _MODIFIER:
-                return self.setup_mesh_displacement(context, subdivisions=self.displacement_subdivisions)
+                return self.setup_mesh_displacement(context, subdivisions=self.displacement_subdivisions, material=material)

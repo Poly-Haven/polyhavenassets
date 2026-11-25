@@ -125,6 +125,61 @@ def test_resolution_refuses_linked():
         check("Linked" in str(e), "resolution switch refuses linked data with the reason", str(e))
 
 
+def test_resolution_ignores_linked_copy_of_the_asset():
+    """The same asset appended and also linked in one file: only the local materials are switched (the linked ones
+    are read-only and used to stop the switch with a ValueError)."""
+    t = setup(fixtures.MODEL_MULTI)
+    blend = fixtures.asset_dir(fixtures.MODEL_MULTI) / f"{fixtures.MODEL_MULTI}.blend"
+    bpy.ops.wm.append(
+        filepath=str(blend / "Collection" / fixtures.MODEL_MULTI),
+        directory=str(blend / "Collection") + os.sep,
+        filename=fixtures.MODEL_MULTI,
+        link=True,
+        instance_collections=True,
+    )
+    linked = [m for m in bpy.data.materials if m.library is not None]
+    check(len(linked) >= 2, "a linked copy of the asset is in the file", str(len(linked)))
+    col, empty = fixtures.append_model(fixtures.MODEL_MULTI, instance=True)
+    check(col.library is None, "the appended collection is local")
+    target = t.resolve_collection(bpy.context, col, empty)
+    mats = target.materials
+    check(len(mats) >= 2 and all(m.library is None for m in mats), "target.materials holds local materials only", str([m.name for m in mats]))
+    before = [tree_images(m) for m in linked]
+    with bpy.context.temp_override(pha_target_id=col, pha_target_object=empty, object=None, material=None):
+        bpy.ops.pha.resolution_switch(res="2k", asset_id=fixtures.MODEL_MULTI)
+    check(all_res(mats, "2k"), "the local materials switched to 2k")
+    check([tree_images(m) for m in linked] == before, "the linked materials were left alone")
+
+
+def test_collection_resolution_updated_when_made_real():
+    t = setup(fixtures.MODEL_MULTI)
+    col, empty = fixtures.append_model(fixtures.MODEL_MULTI, instance=True)
+    real = fixtures.make_real(empty)
+    one = next(o.active_material for o in real if o.type == "MESH" and o.active_material)
+    with bpy.context.temp_override(pha_target_id=one, object=None, material=None):
+        bpy.ops.pha.resolution_switch(res="2k", asset_id=fixtures.MODEL_MULTI)
+    check(col.get("res") == "2k", "the asset's collection shows the new resolution too", str(col.get("res")))
+
+
+def test_displacement_dialog_remembers_its_target():
+    """invoke stores the material, because the dialog's execute does not see the panel's context pointer
+    (checked in a real window by gui_compat.py). With no pointer and no context.material, execute still works."""
+    setup()
+    material, plane = fixtures.append_texture()
+    fixtures.select(plane)
+    op_mod = fixtures.addon_module("operators.tex_displacement_setup")
+    op = type("Op", (), {})()
+    with bpy.context.temp_override(pha_target_id=material, material=None):
+        try:
+            op_mod.PHA_OT_tex_displacement_setup.invoke(op, bpy.context, None)
+        except Exception:
+            pass  # invoke_props_dialog needs a window; the material is stored before it
+    check(getattr(op, "material_name", "") == material.name, "invoke stored the target material", str(getattr(op, "material_name", None)))
+    with bpy.context.temp_override(pha_target_id=None, material=None):
+        bpy.ops.pha.tex_displacement_setup("EXEC_DEFAULT", eevee_displacement_method="Material")
+    check(True, "execute with no pointer and no material does not raise")
+
+
 def test_lod_switch():
     setup()
     col, empty = fixtures.append_model(fixtures.MODEL_LOD, collection="flower_gazania_LOD0")
@@ -219,5 +274,8 @@ if __name__ == "__main__":
         test_lod_switch,
         test_tex_scale_fix,
         test_tex_displacement_setup,
+        test_collection_resolution_updated_when_made_real,
+        test_displacement_dialog_remembers_its_target,
         test_resolution_refuses_linked,
+        test_resolution_ignores_linked_copy_of_the_asset,
     )

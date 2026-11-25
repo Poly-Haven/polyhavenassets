@@ -122,6 +122,10 @@ class PHA_OT_resolution_switch(bpy.types.Operator):
                     continue
                 trees.append(mat.node_tree)
                 mat["res"] = self.res
+            # Collections of this asset (instanced or not) show the resolution in their headers too
+            for col in bpy.data.collections:
+                if not targets.is_linked(col) and targets.asset_blend_of(col) == target.blend:
+                    col["res"] = self.res
         datablock["res"] = self.res
 
         images = []
