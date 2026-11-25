@@ -26,6 +26,7 @@ from . import ui  # noqa: E402
 from . import operators  # noqa: E402
 from . import icons  # noqa: E402
 from . import addon_updater_ops  # noqa: E402
+from . import props  # noqa: E402
 
 import bpy
 import threading
@@ -144,6 +145,7 @@ def register():
                     "\nPlease try restart Blender, or report this issue to us"
                 ) from None
     icons.previews_register()
+    props.register()
 
     from bpy.utils import register_class, unregister_class
 
@@ -204,6 +206,8 @@ def unregister():
 
     for cls in reversed(classes):
         unregister_class(cls)
+
+    props.unregister()
 
 
 if __name__ == "__main__":
