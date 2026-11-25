@@ -285,7 +285,20 @@ def _adjust_property(control, access):
     return bpy.props.FloatProperty(get=get, set=set_, **kwargs)
 
 
+def _to_linear(rgb):
+    """The picker's (display, sRGB) values of the Tint swatch as the linear values the Mix node's socket holds."""
+    return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (max(0.0, float(c)) for c in tuple(rgb)[:3]))
+
+
+def _to_display(rgb):
+    return tuple(c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055 for c in (max(0.0, float(c)) for c in tuple(rgb)[:3]))
+
+
 def _tint_property(access):
+    """The tint swatch is COLOR_GAMMA (its numbers are what you see) while the node's own socket is linear, so values go
+    through the sRGB transfer function both ways and the swatch here shows the same colour as the one in the node editor.
+    The conversion is exact for white and black and does not drift when a value is read and written back; Blender's own
+    colour management agrees with it to better than 1e-3 in the default config."""
     default = controls.DEFAULTS[tree.TINT]
 
     def get(self):
@@ -293,11 +306,12 @@ def _tint_property(access):
             value = controls.get_value(self, tree.TINT)
         else:
             value = controls.get_model(_model_materials(self), tree.TINT)
-        return default if value is None else tuple(value)
+        return default if value is None else _to_display(value)
 
     def set_(self, value):
         if not _is_asset(self):
             return
+        value = _to_linear(value)
         if access == "texture":
             controls.set_value(self, tree.TINT, value)
         else:

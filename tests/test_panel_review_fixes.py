@@ -387,6 +387,67 @@ def test_tint_row_in_the_browser():
             check(len(tint) == 1 and "text" not in tint[0][1] and "Tint" not in labels, "Properties editor and 3D view: Tint is the plain property in the label column", str((tint, labels)))
 
 
+# 9. Tint: the swatch and the node's socket show the same colour -------------------------------------------------
+
+
+def tint_socket(mat):
+    info = state["tree"].analyse(mat)
+    node = info.injected.get(state["tree"].ROLE_TINT)
+    return None if node is None else tuple(state["tree"].socket_by_id(node.inputs, "B_Color").default_value)[:3]
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def test_tint_converts_between_swatch_and_socket():
+    setup()
+    fixtures.new_scene()
+    mat, _plane = fixtures.append_texture()
+    target = state["targets"].resolve_material(bpy.context, mat)
+    nodes_before = len(mat.node_tree.nodes)
+    check(tuple(mat.pha_tint) == (1.0, 1.0, 1.0), "default tint reads exactly white")
+    mat.pha_tint = (1.0, 1.0, 1.0)
+    check(len(mat.node_tree.nodes) == nodes_before and state["sections"].is_default(target, "ADJUST"), "writing white adds nothing and leaves the section at its defaults")
+    mat.pha_tint = (0.5, 0.6, 0.7)
+    socket = tint_socket(mat)
+    want = tuple(srgb_to_linear(c) for c in (0.5, 0.6, 0.7))
+    check(socket is not None and all(abs(a - b) < 1e-3 for a, b in zip(socket, want)), "the node socket holds the linear value of the swatch's sRGB values", f"{socket} vs {want}")
+    check(all(abs(a - b) < 1e-5 for a, b in zip(mat.pha_tint, (0.5, 0.6, 0.7))), "and the swatch reads back what was written", str(tuple(mat.pha_tint)))
+    from mathutils import Color
+
+    ocio = tuple(Color((0.5, 0.6, 0.7)).from_srgb_to_scene_linear())
+    check(all(abs(a - b) < 1e-3 for a, b in zip(socket, ocio)), "and that is what Blender's own colour management makes of those values", f"{socket} vs {ocio}")
+    first = tuple(mat.pha_tint)
+    for _ in range(50):
+        mat.pha_tint = mat.pha_tint
+    check(tuple(mat.pha_tint) == first and tint_socket(mat) == socket, "50 get/set rounds leave swatch and socket unchanged", f"{tuple(mat.pha_tint)} {tint_socket(mat)}")
+    worst = 0.0
+    steps = (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0)
+    for r in steps:
+        for g in steps:
+            for b in steps:
+                mat.pha_tint = (r, g, b)
+                worst = max(worst, max(abs(a - c) for a, c in zip(mat.pha_tint, (r, g, b))))
+    check(worst < 2e-5, "swatch values survive the round trip across the cube", f"worst {worst}")
+    mat.pha_tint = (1.0, 1.0, 1.0)
+    check(tuple(mat.pha_tint) == (1.0, 1.0, 1.0) and tint_socket(mat) == (1.0, 1.0, 1.0), "white written back is exactly white in the socket")
+    state["sections"].reset(target, "ADJUST")
+    check(state["sections"].is_default(target, "ADJUST") and tuple(mat.pha_tint) == (1.0, 1.0, 1.0), "reset puts the tint back to the defaults")
+
+
+def test_model_tint_converts_too():
+    setup()
+    fixtures.new_scene()
+    col, _empty = fixtures.append_model(fixtures.MODEL_MULTI)
+    col.pha_model_tint = (0.5, 0.6, 0.7)
+    check(all(abs(a - b) < 1e-5 for a, b in zip(col.pha_model_tint, (0.5, 0.6, 0.7))), "model tint reads back what was written", str(tuple(col.pha_model_tint)))
+    mats = state["targets"].materials_of_asset(state["targets"].asset_blend_of(col))
+    sockets = [tint_socket(m) for m in mats if tint_socket(m) is not None]
+    want = tuple(srgb_to_linear(c) for c in (0.5, 0.6, 0.7))
+    check(sockets and all(all(abs(a - b) < 1e-3 for a, b in zip(sock, want)) for sock in sockets), "every material's socket holds the linear value", str(sockets[:2]))
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -404,4 +465,6 @@ if __name__ == "__main__":
         test_linked_reason_has_no_trailing_period,
         test_scale_fix_offered_without_a_recognised_mapping,
         test_tint_row_in_the_browser,
+        test_tint_converts_between_swatch_and_socket,
+        test_model_tint_converts_too,
     )
