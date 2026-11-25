@@ -117,6 +117,58 @@ def test_surface_mode_same_mode_and_modifier():
     check(mat.displacement_method == "BUMP", "reset keeps the method the setup chose")
 
 
+def test_surface_reset_with_modifier_leaves_the_method():
+    setup()
+    sections, targets = state["sections"], state["targets"]
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    fixtures.select(plane)
+    bpy.context.scene.render.engine = "CYCLES"
+    t = targets.resolve_material(bpy.context, mat)
+    mat.pha_surface_mode = "NORMAL"  # remembers the imported method (DISPLACEMENT)
+    mat.pha_surface_mode = "BOTH"
+    check(sections.is_default(t, "SURFACE"), "Detail round trip: Surface is default")
+    with bpy.context.temp_override(pha_target_id=mat):
+        bpy.ops.pha.tex_displacement_setup("EXEC_DEFAULT", displacement_method="Static", displacement_subdivisions=2)
+    check(mat.displacement_method == "BUMP" and "DISPLACE" in [m.type for m in plane.modifiers], "setup left BUMP and a Displace modifier")
+    check(sections.is_default(t, "SURFACE"), "the remembered method does not light the Surface reset while a modifier displaces")
+    sections.reset(t, "SURFACE")
+    check(mat.displacement_method == "BUMP", "reset leaves BUMP, so the surface is not displaced twice", mat.displacement_method)
+
+    # other Surface values changed: they still reset, the method stays BUMP
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    fixtures.select(plane)
+    t = targets.resolve_material(bpy.context, mat)
+    mat.pha_surface_mode = "NORMAL"
+    mat.pha_surface_mode = "BOTH"
+    with bpy.context.temp_override(pha_target_id=mat):
+        bpy.ops.pha.tex_displacement_setup("EXEC_DEFAULT", displacement_method="Static", displacement_subdivisions=2)
+    info = state["tree"].analyse(mat)
+    scale = info.displacement.inputs["Scale"].default_value
+    info.displacement.inputs["Scale"].default_value = scale * 3
+    mat.pha_surface_mode = "NORMAL"
+    check(not sections.is_default(t, "SURFACE"), "a changed mode and scale light the reset")
+    sections.reset(t, "SURFACE")
+    info = state["tree"].analyse(mat)
+    check(mat.pha_surface_mode == "BOTH" and abs(info.displacement.inputs["Scale"].default_value - scale) < 1e-6, "mode and scale are reset")
+    check(mat.displacement_method == "BUMP", "the method stays BUMP", mat.displacement_method)
+    check(sections.is_default(t, "SURFACE"), "Surface is default again")
+
+    # no modifier: the method is compared and restored as before
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    t = targets.resolve_material(bpy.context, mat)
+    imported = mat.displacement_method
+    mat.pha_surface_mode = "NORMAL"
+    mat.displacement_method = "BUMP" if imported != "BUMP" else "DISPLACEMENT"
+    mat.pha_surface_mode = "BOTH"
+    mat.displacement_method = "BUMP" if imported != "BUMP" else "DISPLACEMENT"
+    check(not sections.is_default(t, "SURFACE"), "without a modifier a changed method lights the reset")
+    sections.reset(t, "SURFACE")
+    check(mat.displacement_method == imported, "without a modifier reset restores the imported method", mat.displacement_method)
+
+
 def test_surface_mode_modifier_from_another_texture_does_not_count():
     setup()
     mat, plane = textures_with_modifier_setup()
@@ -455,6 +507,7 @@ if __name__ == "__main__":
         test_surface_mode_same_mode_and_modifier,
         test_surface_mode_modifier_from_another_texture_does_not_count,
         test_surface_mode_without_modifier,
+        test_surface_reset_with_modifier_leaves_the_method,
         test_scale_fix_with_no_active_object,
         test_scale_fix_with_no_user_leaves_the_mapping_alone,
         test_lod_switch_without_an_instance,

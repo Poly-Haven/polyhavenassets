@@ -6,7 +6,8 @@ r"""Fixes from the review of Bulk Delete before 1.2.4. Headless; every test here
     +  the minor fixes on that side (a file listed under two resolutions, the delete summary's file count, the confirmation
        dialog's result and its library line)
 
-Libraries live under E:\pha_testsv\ (PHA_TEST_WORK). The job side is tests/test_bulk_review_fixes.py.
+Libraries live under E:\pha_tests
+v\ (PHA_TEST_WORK). The job side is tests/test_bulk_review_fixes.py.
 """
 
 import json
@@ -329,6 +330,24 @@ def test_file_listed_under_two_resolutions_is_kept_unless_both_go():
     check((f / "textures/k_1k.jpg").exists() and (f / "k.blend").exists(), "1K and the blend stay")
 
 
+def test_slug_in_both_layouts_is_scanned_in_the_folder_the_plan_acts_on():
+    m = mods()
+    eng = m["bulk_delete"]
+    root = work("both_layouts")
+    by_res = {"1k": ["textures/k_1k.jpg"], "4k": ["textures/k_4k.jpg"]}
+    flat = texture_lib(root, "k", by_res)
+    typed = texture_lib(root / "Textures", "k", by_res)
+    (typed / "textures/k_4k.jpg").write_bytes(b"x" * 70)  # the typed copy's 4K file is bigger than the root copy's 10 bytes
+    check(eng.list_built(root)["k"][0] == typed, "list_built resolves the slug to the typed folder, as find_asset_dir does", str(eng.list_built(root)["k"]))
+    scan = eng.run_scan(root, None)
+    check([e.slug for e in scan.entries] == ["k"], "the slug is scanned once", str([e.slug for e in scan.entries]))
+    check(scan.disk["k"]["4k"].present_bytes == 70, "scanned sizes are the typed copy's", str(scan.disk["k"]["4k"].present_bytes))
+    plan = eng.make_plan(scan.entries, ("4K",), root)
+    check(plan.files == {"k": {"textures/k_4k.jpg": 70}}, "the plan sees the typed copy's file and size", str(plan.files))
+    eng.run_delete(scan.entries, ("4K",), root, plan.files)
+    check(not (typed / "textures/k_4k.jpg").exists() and (flat / "textures/k_4k.jpg").exists(), "the delete took the typed copy's file and left the root copy")
+
+
 def main():
     fixtures._check_work_dir()
     WORK.mkdir(parents=True, exist_ok=True)
@@ -341,6 +360,7 @@ def main():
         test_delete_panel_summary_has_a_file_count_and_delete_needs_a_choice,
         test_scan_lists_every_type_whatever_the_cache_holds,
         test_file_listed_under_two_resolutions_is_kept_unless_both_go,
+        test_slug_in_both_layouts_is_scanned_in_the_folder_the_plan_acts_on,
     )
 
 

@@ -3,7 +3,7 @@ hand-edited, the tree does not grow, and the section resets, or the full reset, 
 
 The appended fixture texture is driven through the pha_* properties, as the panels do. Library blends opened read-only have
 materials that are not appended assets, so the properties refuse to write to them (by design); those are driven through the
-controls engine with the same values. PHA_FUZZ_N / PHA_FUZZ_M set how many library textures / models are sampled.
+controls engine with the same values. FUZZ_N / FUZZ_M set how many library textures / models are sampled.
 """
 
 import os

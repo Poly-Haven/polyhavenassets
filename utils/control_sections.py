@@ -212,7 +212,7 @@ def _surface_default(material, info) -> bool:
         if info.surface_mode() != default_surface_mode(info):
             return False
         method = _remembered(info.displacement, KEY_DEFAULT_METHOD)
-        if method is not None and material.displacement_method != method:
+        if method is not None and material.displacement_method != method and not controls._displaced_by_modifier(info):
             return False
     if info.available(DISPLACEMENT_SCALE):
         stored = _remembered(info.displacement, KEY_DEFAULT_SCALE)
@@ -237,7 +237,7 @@ def _reset_surface(material, info) -> bool:
         changed |= controls.set_value(material, DISPLACEMENT_SCALE, info.displacement[KEY_DEFAULT_SCALE], info)
         del info.displacement[KEY_DEFAULT_SCALE]
     if info.displacement is not None and KEY_DEFAULT_METHOD in info.displacement:
-        if material.displacement_method != info.displacement[KEY_DEFAULT_METHOD]:
+        if material.displacement_method != info.displacement[KEY_DEFAULT_METHOD] and not controls._displaced_by_modifier(info):
             material.displacement_method = info.displacement[KEY_DEFAULT_METHOD]
             changed = True
         del info.displacement[KEY_DEFAULT_METHOD]

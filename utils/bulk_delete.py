@@ -52,7 +52,8 @@ class ScanResult:
 
 def list_built(lib_dir):
     """{slug: (folder, type from the folder it sits in or None)} of every folder in the library that holds an info.json,
-    in both layouts (assets loose in the root, assets in HDRIs/ Textures/ Models/). The root wins when a slug is in both."""
+    in both layouts (assets loose in the root, assets in HDRIs/ Textures/ Models/). A slug in both layouts resolves to the
+    folder find_asset_dir returns for it, the one planning and deleting act on, so the scan and the delete agree."""
     lib_dir = Path(lib_dir)
     found = {}
     type_of = {name: t for t, name in TYPE_FOLDERS.items()}
@@ -64,14 +65,29 @@ def list_built(lib_dir):
                     if entry.is_dir() and (parent != lib_dir or entry.name not in type_of):
                         folder = Path(entry.path)
                         if (folder / "info.json").is_file():
-                            found.setdefault(entry.name, (folder, type_))
+                            found.setdefault(entry.name, []).append((folder, type_))
         except OSError:
             pass
 
     look(lib_dir, None)
     for name, t in type_of.items():
         look(lib_dir / name, t)
-    return found
+    return {slug: _same_as_find_asset_dir(lib_dir, slug, copies) for slug, copies in found.items()}
+
+
+def _same_as_find_asset_dir(lib_dir, slug, copies):
+    """The copy of a slug the plan acts on: the scan takes a copy's type from its info.json (or its folder), and the plan
+    then asks find_asset_dir for that type. The first copy that find_asset_dir would return for its own type wins."""
+    if len(copies) == 1:
+        return copies[0]
+    for folder, folder_type in sorted(copies, key=lambda c: c[1] is None):
+        info = _info_of(folder)
+        type_ = info.get("type") if info else None
+        if not isinstance(type_, int) or isinstance(type_, bool):
+            type_ = 0 if info and "hdri" in (info.get("files") or {}) else folder_type
+        if find_asset_dir(lib_dir, slug, type_) == folder:
+            return folder, folder_type
+    return sorted(copies, key=lambda c: c[1] is None)[0]
 
 
 def _info_of(folder):
