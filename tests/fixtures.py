@@ -234,8 +234,11 @@ class FakeLayout:
     """Stands in for a UILayout and records what a draw function asks of it, so panels can be drawn headless.
     Every call is appended to `log` as (method, args, kwargs) and returns another FakeLayout on the same log."""
 
-    def __init__(self, log=None):
+    closed = set()  # ids of layout panels whose body is None (collapsed), as Blender gives it
+
+    def __init__(self, log=None, headers=None):
         self.log = [] if log is None else log
+        self.headers = [] if headers is None else headers  # (idname, FakeLayout) of every layout panel header
 
     def __getattr__(self, name):
         if name.startswith("__"):
@@ -243,9 +246,16 @@ class FakeLayout:
 
         def call(*args, **kwargs):
             self.log.append((name, args, kwargs))
-            return FakeLayout(self.log)
+            return FakeLayout(self.log, self.headers)
 
-        return call
+        def panel(idname, **kwargs):
+            """layout.panel() gives (header, body); the header's calls are kept apart from the body's."""
+            self.log.append((name, (idname,), kwargs))
+            header = FakeLayout([], self.headers)
+            self.headers.append((idname, header))
+            return header, None if idname in FakeLayout.closed else FakeLayout(self.log, self.headers)
+
+        return panel if name == "panel" else call
 
     def summary(self):
         """The log reduced to what the user would see and click: labels, buttons, menus, props, in order."""

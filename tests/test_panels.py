@@ -1,6 +1,11 @@
 """The three Properties-editor panel families: poll and draw run without errors for each asset type, and draw the
 same controls in the same order as before the shared draw function (WP1).
 
+Everything outside the new control sections stays as it was in v1.2.4: header, info, ordering, and the legacy
+buttons. The sections that were filled in since (HDRI Adjust, texture Mapping / Surface / Adjust, model Adjust) are
+replaced here by the stubs they started as, so the recorded baseline still applies; their own output is tested in
+test_ui_sections.py.
+
 Set env PHA_DUMP_DRAWS=<file> to also write every recorded draw as JSON (used to diff against an older checkout).
 """
 
@@ -17,10 +22,29 @@ from fixtures import check, draw_panel  # noqa: E402
 DUMP = {}
 
 
+def legacy_hdri_section(layout, context, target, location):
+    pass
+
+
+def legacy_texture_sections(layout, context, target, location):
+    row = layout.row()
+    row.operator("pha.tex_scale_fix", icon="CON_SIZELIMIT")
+    row.operator("pha.tex_displacement_setup", icon="MOD_DISPLACE")
+
+
+def legacy_model_sections(layout, context, target, location):
+    if location == "PROPERTIES" or target.instance is not None:
+        layout.operator("object.duplicates_make_real", text="Edit Asset", icon="GREASEPENCIL")
+
+
 def setup():
     fixtures.setup_library()
     fixtures.load_addon()
     fixtures.new_scene()
+    panel = fixtures.addon_module("ui.asset_panel")
+    panel.draw_hdri_section = legacy_hdri_section
+    panel.draw_texture_sections = legacy_texture_sections
+    panel.draw_model_sections = legacy_model_sections
 
 
 def ops(layout):

@@ -8,6 +8,7 @@ the Properties editor. When no pointer is set they fall back to the context memb
 
 import bpy
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -228,6 +229,78 @@ def resolve_item_target(context, obj=None, allow_linked=True) -> Optional[Target
             if target:
                 return target
     return None
+
+
+# The asset browser shows library files, not scene data, so its resolver has to look for a datablock of the active
+# asset in the current file. That is a scan of one datablock collection, cached per asset for a moment (by name, as
+# undo replaces datablocks) so that redraws do not cost more in a big file.
+_FOUND_CACHE = {}
+_FOUND_TTL = 1.0
+
+
+def clear_caches(*_args):
+    _FOUND_CACHE.clear()
+
+
+def _pools(kind):
+    """Where a datablock of this kind of asset can be: a model is a collection, or its materials once made real."""
+    return {HDRI: (bpy.data.worlds,), TEXTURE: (bpy.data.materials,), MODEL: (bpy.data.collections, bpy.data.materials)}[kind]
+
+
+def _find_in_file(context, kind, blend):
+    """A datablock in this file that came from `blend`: the scene's world for an HDRI when it is ours, else the
+    first of the right type. Linked data counts too."""
+    if kind == HDRI:
+        world = context.scene.world if context.scene else None
+        if world is not None and asset_blend_of(world) == blend:
+            return world
+    stamp = (len(bpy.data.worlds), len(bpy.data.materials), len(bpy.data.collections))
+    key = (kind, blend)
+    cached = _FOUND_CACHE.get(key)
+    now = time.monotonic()
+    if cached is not None and cached[1] == stamp and now - cached[0] < _FOUND_TTL:
+        found = cached[2]
+    else:
+        found = None
+        for index, pool in enumerate(_pools(kind)):
+            for candidate in pool:
+                if (candidate.library_weak_reference or candidate.library) and asset_blend_of(candidate) == blend:
+                    found = (index, candidate.name, candidate.library.filepath if candidate.library else None)
+                    break
+            if found:
+                break
+        if len(_FOUND_CACHE) > 256:
+            _FOUND_CACHE.clear()
+        _FOUND_CACHE[key] = (now, stamp, found)
+    if found is None:
+        return None
+    index, name, library = found
+    return _pools(kind)[index].get((name, library))
+
+
+def resolve_asset_in_file(context, asset=None) -> Optional[Target]:
+    """Target for the asset browser's active asset (context.asset), if it is one of ours. `id` is the datablock of
+    that asset in the current file, or None when the file does not have it (then `editable` is False and `reason` is
+    REASON_NO_DATA). None when there is no active asset or it is not in the Poly Haven library."""
+    asset = asset or getattr(context, "asset", None)
+    path = getattr(asset, "full_library_path", "") if asset is not None else ""
+    if not path:
+        return None
+    blend = _resolve(path)
+    lib_path = _library_path(context)
+    if lib_path is None or lib_path not in blend.parents:
+        return None
+    slug = blend.stem
+    kind = KIND_OF_TYPE.get(asset_type(context, slug))
+    if kind is None:
+        return None
+    id = _find_in_file(context, kind, blend)
+    if id is None:
+        return Target(kind, slug, None, blend, None, False, REASON_NO_DATA, "asset_browser")
+    target = resolve_id(context, id, None, "asset_browser", True)
+    if target is None:  # a datablock from the blend that is not recognised as ours (library moved, etc.)
+        return Target(kind, slug, None, blend, None, False, REASON_NO_DATA, "asset_browser")
+    return target
 
 
 # --- Menus and operators --------------------------------------------------------------------------------------

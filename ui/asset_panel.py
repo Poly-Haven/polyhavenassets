@@ -2,6 +2,10 @@
 
 Every location (Properties editor, 3D view Item tab, asset browser) calls draw_asset_header() and
 draw_asset_panel() with a Target from utils/targets.py. `location` is "PROPERTIES", "VIEW3D" or "ASSET_BROWSER".
+
+Each group of controls is a layout panel with a small reset button in its header. The control rows are plain props
+of the pha_* proxy properties (props.py). A control the engines report unavailable is drawn greyed out, and a
+section with nothing available is replaced by one greyed line with the reason.
 """
 
 import bpy
@@ -9,7 +13,11 @@ import types
 from ..icons import get_icons
 from ..ui import statusbar
 from ..ui import asset_info_box
+from ..utils import control_sections as sections
+from ..utils import hdri_controls
 from ..utils import targets
+from ..utils import tex_controls
+from ..utils import tex_tree
 from ..utils.targets import HDRI, TEXTURE, MODEL
 
 PROPERTIES = "PROPERTIES"
@@ -80,23 +88,217 @@ def draw_asset_panel(layout, context, target, location=PROPERTIES):
     draw_info_section(col, context, target, location)
 
 
+# --- Building blocks ------------------------------------------------------------------------------------------
+
+
+def _layout_style(layout, location):
+    """Label column on the left in the wide editors; labels inside the widgets in the narrow asset browser."""
+    layout.use_property_split = location != ASSET_BROWSER
+    layout.use_property_decorate = False
+
+
+def _info_line(layout, text):
+    row = layout.row()
+    row.enabled = False
+    row.label(text=text, icon="INFO")
+
+
+def _draw_reset(header, target, section):
+    """Small icon-only reset button at the right of a sub-panel header; greyed out while the section is at its
+    defaults (or cannot be changed)."""
+    targets.set_target_context(header, target)
+    sub = header.row()
+    sub.alignment = "RIGHT"
+    sub.enabled = target.editable and not sections.is_default(target, section)
+    sub.operator("pha.reset_adjustments", text="", icon="LOOP_BACK", emboss=False).section = section
+
+
+def _section(layout, target, idname, title, section, location, default_closed=False):
+    """A sub-panel with a reset button. Returns its body layout, or None while it is collapsed."""
+    header, body = layout.panel(idname, default_closed=default_closed)
+    header.label(text=title)
+    if section is not None:
+        _draw_reset(header, target, section)
+    if body is None:
+        return None
+    _layout_style(body, location)
+    return body
+
+
+def _rows(body, editable, reason, rows):
+    """Draw `rows`, a list of (control, draw function). Rows whose control is unavailable are greyed out; if none is
+    available the rows are replaced by the first one's reason. `reason(control)` is "" for a usable control."""
+    if editable and all(reason(c) for c, _ in rows):
+        _info_line(body, reason(rows[0][0]))
+        return
+    for control, draw in rows:
+        sub = body.column()
+        sub.enabled = editable and not reason(control)
+        draw(sub)
+
+
+# --- HDRI -----------------------------------------------------------------------------------------------------
+
+
 def draw_hdri_section(layout, context, target, location):
-    """HDRI controls (Rotation, Strength, Warmth, Tint...). Filled in by the HDRI controls package; nothing yet."""
+    """Adjust: [Rotation] [Strength, Gamma] [Warmth, Tint, Saturation], with Mirror under Rotation. The four
+    controls that always existed are drawn from the group node's own sockets (so they can be keyframed); Gamma,
+    Saturation and Mirror go through the pha_hdri_* proxies, which add them to an older group on first change."""
+    world = target.id
+    node = hdri_controls.find_group_node(world)
+    header, body = layout.panel("pha_hdri_adjust", default_closed=False)
+    header.label(text="Adjust")
+    if node is not None:
+        _draw_reset(header, target, sections.ADJUST)
+    if body is None:
+        return
+    _layout_style(body, location)
+    ok, reason = hdri_controls.check_editable(world)
+    if node is None:
+        _info_line(body, reason)
+        return
+
+    def socket(col, name):
+        col.prop(node.inputs[name], "default_value", text=name)
+
+    col = body.column()
+    col.enabled = ok
+    group = col.column(align=True)
+    socket(group, hdri_controls.ROTATION)
+    col.prop(world, "pha_hdri_mirror", text="Mirror")
+    col.separator()
+    group = col.column(align=True)
+    socket(group, hdri_controls.STRENGTH)
+    group.prop(world, "pha_hdri_gamma", text="Gamma")
+    col.separator()
+    group = col.column(align=True)
+    socket(group, hdri_controls.WARMTH)
+    socket(group, hdri_controls.TINT)
+    group.prop(world, "pha_hdri_saturation", text="Saturation")
+
+
+# --- Texture --------------------------------------------------------------------------------------------------
 
 
 def draw_texture_sections(layout, context, target, location):
-    """Texture controls. Until the texture controls package fills this in, the two existing buttons."""
-    row = layout.row()
-    row.operator("pha.tex_scale_fix", icon="CON_SIZELIMIT")
-    row.operator("pha.tex_displacement_setup", icon="MOD_DISPLACE")
+    """Mapping, Surface and Adjust, each with its own reset."""
+    info = tex_tree.analyse(target.id)
+    draw_mapping_section(layout, context, target, info, location)
+    draw_surface_section(layout, context, target, info, location)
+    draw_adjust_section(layout, target, info, location)
+
+
+def draw_projection_rows(layout, context, target, info, location):
+    """The Projection row: a full-width expanded enum (UV | Box | World Box), without label column or icons."""
+    col = layout.column()
+    col.enabled = target.editable and info.available(tex_tree.PROJECTION)
+    row = col.row()
+    row.use_property_split = False
+    row.prop(target.id, "pha_projection", expand=True)
+
+
+def draw_mapping_section(layout, context, target, info, location):
+    body = _section(layout, target, "pha_tex_mapping", "Mapping", sections.MAPPING, location)
+    if body is None:
+        return
+    material = target.id
+    box = info.projection in (tex_tree.BOX, tex_tree.WORLD_BOX)
+    if info.available(tex_tree.PROJECTION) or not target.editable:
+        draw_projection_rows(body, context, target, info, location)
+
+    def tiling(col):
+        row = col.row(align=True)
+        row.prop(material, "pha_tiling")
+        row.operator("pha.tex_scale_fix", text="", icon="CON_SIZELIMIT")
+
+    if box:
+        rows = [
+            (tex_tree.SIZE, lambda col: col.prop(material, "pha_size")),
+            (tex_tree.BOX_BLEND, lambda col: col.prop(material, "pha_box_blend", slider=True)),
+        ]
+    else:
+        rows = [(tex_tree.TILING, tiling), (tex_tree.ROTATION, lambda col: col.prop(material, "pha_rotation"))]
+    _rows(body, target.editable, info.reason, rows)
+
+
+def draw_surface_section(layout, context, target, info, location):
+    body = _section(layout, target, "pha_tex_surface", "Surface", sections.SURFACE, location)
+    if body is None:
+        return
+    material = target.id
+    mode = info.surface_mode()
+    modes = info.surface_modes()
+
+    def detail(col):
+        row = col.row()
+        row.use_property_split = False
+        row.enabled = len(modes) > 1 or not target.editable  # one map only: nothing to choose
+        row.prop(material, "pha_surface_mode", expand=True)
+
+    rows = [(tex_tree.SURFACE_MODE, detail)]
+    if mode != tex_tree.DISPLACEMENT and info.normal_maps:
+        rows.append((tex_tree.NORMAL_STRENGTH, lambda col: col.prop(material, "pha_normal_strength")))
+    if mode != tex_tree.NORMAL and info.displacement is not None:
+        rows.append((tex_tree.DISPLACEMENT_SCALE, lambda col: col.prop(material, "pha_displacement_scale")))
+    _rows(body, target.editable, info.reason, rows)
+    if mode in (tex_tree.BOTH, tex_tree.DISPLACEMENT) and info.displacement is not None:
+        if not sections.has_subdivision(context, material):
+            col = body.column()
+            col.enabled = target.editable
+            col.label(text="Needs a subdivided mesh", icon="INFO")
+            col.operator("pha.tex_displacement_setup", text="Set Up Displacement…", icon="MOD_DISPLACE")
+
+
+def draw_adjust_section(layout, target, info, location, summary=None):
+    """Brightness, Saturation, Tint, Roughness: of a texture's material (`info`, its analysis), or, when `summary`
+    (utils/control_sections.ModelSummary) is given, of all of a model's materials."""
+    body = _section(layout, target, "pha_adjust", "Adjust", sections.ADJUST, location)
+    if body is None:
+        return
+    owner = target.id
+    prefix = "pha_" if summary is None else "pha_model_"
+
+    def slider(control, name):
+        return control, lambda col: col.prop(owner, prefix + name, slider=True)
+
+    rows = [
+        slider(tex_tree.BRIGHTNESS, "brightness"),
+        slider(tex_tree.SATURATION, "saturation"),
+        (tex_tree.TINT, lambda col: col.prop(owner, prefix + "tint")),
+        slider(tex_tree.ROUGHNESS, "roughness"),
+    ]
+    if summary is None:
+        reason = info.reason
+    else:
+
+        def reason(control):
+            if summary.support[control]:
+                return ""
+            return tex_controls.reason_model(summary.materials(), control)
+
+    _rows(body, target.editable, reason, rows)
+
+
+# --- Model ----------------------------------------------------------------------------------------------------
 
 
 def draw_model_sections(layout, context, target, location):
-    """Model controls. Until the texture controls package fills this in, the existing Edit Asset button, which
-    the Properties panels have always drawn (greyed out when the object is not an instance)."""
+    """Edit Asset (as the Properties panels have always drawn it: greyed out when the object is not an instance),
+    then the Adjust controls for all of the model's materials. Models have no Mapping or Surface."""
     if location == PROPERTIES or target.instance is not None:
         layout.operator("object.duplicates_make_real", text="Edit Asset", icon="GREASEPENCIL")
+    summary = sections.model_summary(target)
+    if summary.total > 1:
+        supported = max(summary.support.values())
+        if supported == summary.total:
+            _info_line(layout, f"Applies to all {summary.total} materials")
+        else:
+            _info_line(layout, f"Applies to {supported} of {summary.total} materials")
+    draw_adjust_section(layout, target, None, location, summary)
 
 
 def draw_info_section(layout, context, target, location):
-    asset_info_box.draw(None, context, layout, target.asset_id)
+    header, body = layout.panel("pha_info", default_closed=location != ASSET_BROWSER)
+    header.label(text="Info")
+    if body is not None:
+        asset_info_box.draw(None, context, body, target.asset_id)
