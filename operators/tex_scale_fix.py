@@ -37,10 +37,16 @@ class PHA_OT_tex_scale_fix(bpy.types.Operator):
             self.report({"ERROR"}, "Box mapping is active, which sets its own real-world size. Use Size, or switch to UV.")
             return {"CANCELLED"}
         objects = set(tex_users(context, material))
+        if not objects:  # an asset in the asset browser that nothing uses yet: there is no surface to measure
+            self.report({"ERROR"}, "No object uses this material, so there is no surface to match.")
+            return {"CANCELLED"}
+        if "Real Scale (mm)" not in material:
+            self.report({"ERROR"}, "This material has no real world size to match.")
+            return {"CANCELLED"}
 
-        # Force object mode, to ensure uv map is up to date
-        obj_mode = bpy.context.active_object.mode
-        if obj_mode != "OBJECT":
+        # Force object mode, to ensure uv map is up to date (there may be no active object, e.g. in the asset browser)
+        obj = context.active_object
+        if obj and obj.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
 
         surface_areas = []

@@ -140,6 +140,58 @@ def test_surface_mode_without_modifier():
     check(mat.displacement_method == "DISPLACEMENT", "a real change to Both still sets DISPLACEMENT")
 
 
+def refused(call):
+    """What an operator that reports an ERROR and cancels gives to a Python caller: a RuntimeError with its message.
+    Returns that message, or None if the operator did not refuse."""
+    try:
+        call()
+    except RuntimeError as error:
+        return str(error)
+    return None
+
+
+# 3. Operators reachable from the asset browser panel with nothing active ---------------------------------------
+
+
+def test_scale_fix_with_no_active_object():
+    setup()
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    fixtures.select(plane)
+    plane.scale = (3, 3, 3)
+    bpy.ops.object.transform_apply(scale=True)
+    bpy.context.view_layer.objects.active = None
+    mapping = next(n for n in mat.node_tree.nodes if n.type == "MAPPING")
+    before = tuple(mapping.inputs["Scale"].default_value)
+    with bpy.context.temp_override(pha_target_id=mat):
+        result = bpy.ops.pha.tex_scale_fix()
+    after = tuple(mapping.inputs["Scale"].default_value)
+    check(result == {"FINISHED"} and after != before, "Fix Texture Scale works with no active object", f"{result} {before} {after}")
+
+
+def test_scale_fix_with_no_user_leaves_the_mapping_alone():
+    setup()
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    bpy.data.objects.remove(plane)
+    bpy.context.view_layer.objects.active = None
+    mapping = next(n for n in mat.node_tree.nodes if n.type == "MAPPING")
+    before = tuple(mapping.inputs["Scale"].default_value)
+    with bpy.context.temp_override(pha_target_id=mat):
+        message = refused(bpy.ops.pha.tex_scale_fix)
+    after = tuple(mapping.inputs["Scale"].default_value)
+    check(message is not None and after == before, "Fix Texture Scale with no object using the material refuses and writes nothing", f"{message} {after}")
+
+
+def test_lod_switch_without_an_instance():
+    setup()
+    fixtures.new_scene()
+    bpy.context.view_layer.objects.active = None
+    with bpy.context.temp_override(object=None):
+        message = refused(lambda: bpy.ops.pha.lod_switch(lod="LOD1"))
+    check(message is not None and "Traceback" not in message, "LOD switch with no instance refuses with a message, not a traceback", str(message))
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -147,4 +199,7 @@ if __name__ == "__main__":
         test_surface_mode_same_mode_and_modifier,
         test_surface_mode_modifier_from_another_texture_does_not_count,
         test_surface_mode_without_modifier,
+        test_scale_fix_with_no_active_object,
+        test_scale_fix_with_no_user_leaves_the_mapping_alone,
+        test_lod_switch_without_an_instance,
     )

@@ -33,6 +33,9 @@ class PHA_OT_lod_switch(bpy.types.Operator):
 
     def execute(self, context):
         obj = targets.context_instance(context)
+        if obj is None or obj.instance_collection is None or obj.instance_collection.library_weak_reference is None:
+            self.report({"ERROR"}, "No Poly Haven model instance to switch")
+            return {"CANCELLED"}
         ref_id_name = obj.instance_collection.library_weak_reference.id_name[:-4] + self.lod
         collection_exists = self.set_collection(context, obj, ref_id_name)
         if collection_exists:
