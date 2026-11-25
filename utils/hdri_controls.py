@@ -42,7 +42,7 @@ DESCRIPTIONS = {
     "Lights aligned to the HDRI by hand, or by the Sun Position add-on, end up mirrored too",
 }
 
-LINKED_REASON = "Linked: use Append to adjust."
+LINKED_REASON = "Linked: use Append to adjust"
 
 
 # --- Finding things ------------------------------------------------------------------------------------------
@@ -66,6 +66,22 @@ def find_group_node(world):
         if node.type == "GROUP" and is_hdri_group(node.node_tree):
             return node
     return None
+
+
+def has_legacy_group(world):
+    """True for a world made by an add-on version from before Feb 2023: its group has a Rotation and a plain "Strength" input
+    (a multiplier; "Strength (EVs)" came with Warmth and Tint) and an Environment Texture. It has nothing to adjust here, and
+    it is as it was meant to be, so panels draw it as they always did: the header and the info, without controls."""
+    if world is None or not world.use_nodes or world.node_tree is None:
+        return False
+    for node in world.node_tree.nodes:
+        tree = node.node_tree if node.type == "GROUP" else None
+        if tree is None or getattr(tree, "bl_idname", "") != "ShaderNodeTree":
+            continue
+        names = {item.name for item in tree.interface.items_tree if item.item_type == "SOCKET" and item.in_out == "INPUT"}
+        if {ROTATION, "Strength"} <= names and STRENGTH not in names and any(n.type == "TEX_ENVIRONMENT" for n in tree.nodes):
+            return True
+    return False
 
 
 def find_group(world):

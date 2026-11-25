@@ -290,6 +290,49 @@ def test_hdri_draw_survives_a_missing_input():
         check(False, "drawing a group without Warmth and Tint raised KeyError", repr(error))
 
 
+# 6. Worlds from before Feb 2023 --------------------------------------------------------------------------------
+
+
+def make_legacy_world():
+    """The HDRI world as the 2022 add-on made it: the group has Rotation and Strength (a multiplier), no Warmth or Tint."""
+    world = fixtures.append_hdri()
+    group = state["hdri"].find_group(world)
+    for item in list(group.interface.items_tree):
+        if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name in ("Warmth", "Tint"):
+            group.interface.remove(item)
+    next(i for i in group.interface.items_tree if i.name == "Strength (EVs)").name = "Strength"
+    return world
+
+
+def test_legacy_world_draws_as_before():
+    setup()
+    fixtures.new_scene()
+    world = make_legacy_world()
+    check(state["hdri"].find_group_node(world) is None and state["hdri"].has_legacy_group(world), "a 2022 world is not recognised as current, and is recognised as legacy")
+    target = state["targets"].resolve_world(bpy.context, world)
+    layout = FakeLayout()
+    state["panel"].draw_asset_panel(layout, bpy.context, target, state["panel"].PROPERTIES)
+    texts = [kwargs.get("text", "") for name, _args, kwargs in layout.log if name == "label"]
+    check(not any("removed or changed" in t for t in texts), "a 2022 world gets no 'removed or changed' message", str(texts))
+    idnames = [args[0] for name, args, _kw in layout.log if name == "panel"]
+    check(idnames == ["pha_info"], "it draws what v1.2.3 drew: the info, without an Adjust section", str(idnames))
+    # a world whose group was really changed still says so
+    fixtures.new_scene()
+    broken = fixtures.append_hdri()
+    node = next(n for n in broken.node_tree.nodes if n.type == "GROUP")
+    node.node_tree = bpy.data.node_groups.new("rebuilt", "ShaderNodeTree")
+    layout = FakeLayout()
+    state["panel"].draw_asset_panel(layout, bpy.context, state["targets"].resolve_world(bpy.context, broken), state["panel"].PROPERTIES)
+    texts = [kwargs.get("text", "") for name, _args, kwargs in layout.log if name == "label"]
+    check(any("removed or changed" in t for t in texts), "a world with a rebuilt group still gets the message", str(texts))
+
+
+def test_linked_reason_has_no_trailing_period():
+    setup()
+    reasons = {state["hdri"].LINKED_REASON, state["targets"].REASON_LINKED, state["tree"].REASON_LINKED}
+    check(len(reasons) == 1 and not next(iter(reasons)).endswith("."), "the linked reason reads the same everywhere, without a period", str(reasons))
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -303,4 +346,6 @@ if __name__ == "__main__":
         test_scale_fix_can_be_reset,
         test_setters_ignore_plain_datablocks,
         test_hdri_draw_survives_a_missing_input,
+        test_legacy_world_draws_as_before,
+        test_linked_reason_has_no_trailing_period,
     )

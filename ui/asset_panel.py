@@ -146,6 +146,8 @@ def draw_hdri_section(layout, context, target, location):
     Saturation and Mirror go through the pha_hdri_* proxies, which add them to an older group on first change."""
     world = target.id
     node = hdri_controls.find_group_node(world)
+    if node is None and hdri_controls.has_legacy_group(world):
+        return  # a world from before Feb 2023: nothing to adjust, and nothing wrong with it
     header, body = layout.panel("pha_hdri_adjust", default_closed=False)
     header.label(text="Adjust")
     if node is not None:
