@@ -1,4 +1,5 @@
 import bpy
+import importlib.util
 import sys
 import time
 from pathlib import Path
@@ -63,6 +64,12 @@ if asset_type == "0":  # HDRI
     asset.name = slug
     group = bpy.data.node_groups["PH_HDRI_TEMPLATE"]
     group.name = slug
+    # Add the Gamma, Saturation and Mirror inputs (the file has no package, so load the helper by path)
+    spec = importlib.util.spec_from_file_location("hdri_controls", Path(__file__).with_name("hdri_controls.py"))
+    hdri_controls = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hdri_controls)
+    if not hdri_controls.upgrade_group(group):
+        print("WARN: Could not add the Gamma, Saturation and Mirror inputs to the HDRI group")
     img = bpy.data.images.load(hdr_file, check_existing=True)
     for n in group.nodes:
         if n.type == "TEX_ENVIRONMENT":
