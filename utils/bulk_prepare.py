@@ -88,6 +88,7 @@ class PrepareResult:
     disk: dict = field(default_factory=dict)  # slug -> {res key: DiskRes}; {} for assets not built
     sources: dict = field(default_factory=dict)  # slug -> SOURCE_*, only for assets with sizes
     errors: dict = field(default_factory=dict)  # slug -> message, for assets left unknown
+    assets: dict = field(default_factory=dict)  # {slug: asset dict} of the list used (set by the operator, for the dialog)
     requests: int = 0
     cache_writes: int = 0
     seconds: float = 0.0

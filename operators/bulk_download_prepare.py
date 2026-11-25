@@ -13,9 +13,12 @@ log = logging.getLogger(__name__)
 
 def on_prepared(context, result):
     """HOOK for the Bulk Download dialog package: called on the main thread, from the modal's timer, once prepare has
-    finished (not cancelled, no error). result is a utils.bulk_prepare.PrepareResult. Fill the PropertyGroup, apply the
-    remembered job and open the dialog from here. Until then it only keeps the result."""
+    finished (not cancelled, no error). result is a utils.bulk_prepare.PrepareResult. Hands it to the dialog, which fills
+    the list, applies the remembered job and opens."""
     ephemeral.bulk_prepared = result
+    from .bulk_download import open_dialog
+
+    open_dialog(context, result)
 
 
 class _Job:
@@ -30,7 +33,10 @@ class _Job:
 class PHA_OT_bulk_download_prepare(bpy.types.Operator):
     bl_idname = "pha.bulk_download_prepare"
     bl_label = "Bulk Download..."
-    bl_description = "Checks the library and opens the Bulk Download dialog"
+    bl_description = (
+        "Choose assets and resolutions to download in the background, "
+        "so switching resolution later is instant and works offline"
+    )
     bl_options = {"INTERNAL"}
 
     # The worker thread must never touch bpy, and that includes this operator (a struct that is gone once the
@@ -117,6 +123,8 @@ class PHA_OT_bulk_download_prepare(bpy.types.Operator):
                 if state.cancelled:
                     return
                 job.result = run_prepare(lib_dir, assets, state, session=session)
+                if job.result is not None:
+                    job.result.assets = assets
             except Exception as e:
                 log.exception("Bulk download prepare failed")
                 job.error = f"[{type(e).__name__}] Preparing bulk download failed: {e}"
