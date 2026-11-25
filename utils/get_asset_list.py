@@ -12,6 +12,15 @@ from .. import __package__ as base_package
 log = logging.getLogger(__name__)
 
 
+def unwrap_asset_list(data):
+    """The v2 extension writes {"data": {slug: asset}} to the same cache file; this add-on writes {slug: asset}."""
+    if isinstance(data, dict) and list(data) == ["data"] and isinstance(data["data"], dict):
+        inner = data["data"]
+        if all(isinstance(v, dict) for v in inner.values()):
+            return inner
+    return data
+
+
 def get_asset_list(asset_type="all", force=False):
     """
     Get the asset list from our API.
@@ -42,7 +51,7 @@ def get_asset_list(asset_type="all", force=False):
                     data = None
             if data:
                 log.debug(f"Using cached asset list ({days_old:.2f} days old)")
-                return (None, data)
+                return (None, unwrap_asset_list(data))
 
     url = f"https://api.polyhaven.com/assets?t={asset_type}"
 
