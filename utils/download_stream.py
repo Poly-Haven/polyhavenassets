@@ -6,11 +6,12 @@ file. An existing `.part` is resumed with a Range request; a server that answers
 (or a crash) leaves the `.part` for the next run. One failed file never raises: it comes back as a failed Result.
 """
 
+import atexit
+import errno
 import logging
 import os
 import queue
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from hashlib import md5 as _md5
 from pathlib import Path
 from time import monotonic, sleep
@@ -30,6 +31,7 @@ OK = "ok"
 SKIPPED = "skipped"  # the final file was already there and matched
 CANCELLED = "cancelled"
 FAILED = "failed"
+DISK_FULL = "disk_full"  # out of space: the whole batch stops, no further requests are made
 
 _CANCEL_POLL = 0.1
 
@@ -73,14 +75,41 @@ def cdn_fallback_url(url):
     return url.replace("://cdn.polyhaven.com/", "://cdn.polyhaven.org/", 1)
 
 
-def default_cancel():
-    """True when the statusbar X was pressed (pha_props.progress_cancel). False outside a running add-on."""
+# Worker threads must never touch bpy (reading bpy.context from a thread crashes Blender while it quits). They only
+# look at this Event. The main thread sets it: pump_cancel() from the operator's timer copies the add-on's cancel
+# property into it, and cancel_all() (called by unregister and at interpreter exit) sets it unconditionally.
+_cancel_event = threading.Event()
+
+
+def cancel_all():
+    """Stop every running and queued download. Safe from any thread; call it from the add-on's unregister()."""
+    _cancel_event.set()
+
+
+def reset_cancel():
+    """Clear the cancel flag before a new job (download_many does it itself when it uses the default cancel)."""
+    _cancel_event.clear()
+
+
+def pump_cancel():
+    """MAIN THREAD ONLY (call it from the operator's modal timer): copy pha_props.progress_cancel into the event.
+    Returns True when cancel is requested. If the property group is gone (add-on disabled) it cancels everything."""
     try:
         import bpy
 
-        return bool(bpy.context.window_manager.pha_props.progress_cancel)
+        if bpy.context.window_manager.pha_props.progress_cancel:
+            cancel_all()
     except Exception:
-        return False
+        cancel_all()
+    return _cancel_event.is_set()
+
+
+def default_cancel():
+    """The shared cancel flag. Touches no Blender data, so it is safe on any thread."""
+    return _cancel_event.is_set()
+
+
+atexit.register(cancel_all)  # a quitting Blender must not wait for queued files
 
 
 def _sleep_cancellable(seconds, cancel):
@@ -144,7 +173,23 @@ class _Reader:
 
 
 class _Retry(Exception):
-    """An attempt failed in a way worth retrying (network error, bad status, md5 mismatch)."""
+    """An attempt failed in a way worth retrying (network error, 5xx, short body)."""
+
+
+class _Mismatch(_Retry):
+    """The md5 of a complete download was wrong. Retried once at most."""
+
+
+class _GiveUp(_Retry):
+    """Not transient (404, 403, 410): do not retry this URL (the next fallback URL is still tried)."""
+
+
+_open = open  # a seam so tests can simulate a full disk
+_GIVE_UP_STATUS = (403, 404, 410)
+
+
+def _disk_full(e):
+    return isinstance(e, OSError) and (e.errno == errno.ENOSPC or getattr(e, "winerror", None) in (39, 112))
 
 
 def _hash_file(path, hasher, chunk_size, cancel):
@@ -160,6 +205,10 @@ def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, 
     have = part.stat().st_size if part.exists() else 0
     if expected_size is not None and have > expected_size:
         part.unlink()  # longer than the file can be, so not a prefix of it
+        have = 0
+
+    if have and not expected_md5:
+        part.unlink()  # without an md5 a leftover cannot be trusted: start from zero
         have = 0
 
     hasher = _md5()
@@ -191,6 +240,8 @@ def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, 
             elif status == 416 and have:
                 part.unlink()  # our offset was rejected (file changed): start over
                 raise _Retry("resume rejected (416), restarting")
+            elif status in _GIVE_UP_STATUS:
+                raise _GiveUp(f"status code {status}")
             else:
                 raise _Retry(f"status code {status}")
 
@@ -206,7 +257,7 @@ def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, 
             written = have
             if progress:
                 progress(written, total)
-            with open(part, mode) as f:
+            with _open(part, mode) as f:
                 while True:
                     kind, chunk = reader.next(cancel)
                     if kind == "end":
@@ -227,7 +278,7 @@ def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, 
 
         if expected_md5 and hasher.hexdigest().lower() != expected_md5.lower():
             part.unlink(missing_ok=True)  # corrupt (or from a changed file): never resume from it
-            raise _Retry("md5 mismatch")
+            raise _Mismatch(f"md5 mismatch (expected {expected_md5.lower()}, got {hasher.hexdigest()})")
         if expected_size is not None and written != expected_size:
             part.unlink(missing_ok=True)
             raise _Retry(f"size {written} does not match the expected {expected_size}")
@@ -279,6 +330,7 @@ def download_stream(
         dest.parent.mkdir(parents=True, exist_ok=True)
         session = session or http_pool.get_session()
         last = ""
+        mismatches = 0
         for u in (url, *fallback_urls):
             for attempt in range(retries + 1):
                 try:
@@ -290,6 +342,16 @@ def download_stream(
                     return Result(OK, nbytes=nbytes, dest=dest)
                 except Cancelled:
                     return Result(CANCELLED, f"Cancelled {dest.name} mid-download", dest=dest)
+                except _Mismatch as e:
+                    last = str(e)
+                    mismatches += 1
+                    if mismatches >= 2:  # bad metadata or a bad mirror: more full downloads will not help
+                        msg = f"Error downloading {dest.name}: {last}, twice. The file on the server does not match its listed md5."
+                        log.error(msg)
+                        return Result(FAILED, msg, dest=dest)
+                except _GiveUp as e:
+                    last = str(e)
+                    break
                 except _Retry as e:
                     last = str(e)
         msg = f"Error downloading {dest.name}: {last}"
@@ -298,50 +360,81 @@ def download_stream(
     except Exception as e:  # disk full, permission denied, a vanished folder...
         if cancel():
             return Result(CANCELLED, f"Cancelled {dest.name}", dest=dest)
+        if _disk_full(e):
+            msg = f"Out of disk space while downloading {dest.name}. Free some space and run the download again."
+            log.error(msg)
+            return Result(DISK_FULL, msg, dest=dest)
         msg = f"Error downloading {dest.name}: [{type(e).__name__}] {e}"
         log.error(msg)
         return Result(FAILED, msg, dest=dest)
 
 
-def download_many(jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_progress=None, on_file_done=None, **kwargs):
-    """Download FileJobs on a pool of `threads` streams. Returns {job.key: Result} for every job.
+def download_many(jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_progress=None, on_file_done=None, session=None, **kwargs):
+    """Download FileJobs on `threads` daemon streams. Returns {job.key: Result} for every job.
 
-    One failing file does not stop the others. After cancel, jobs not yet started come back CANCELLED and running
-    ones stop within ~0.1 s, leaving their `.part`. on_file_progress(job, bytes_done, total) and
-    on_file_done(job, result) are called from the worker threads. Extra kwargs go to download_stream (retries,
-    retry_delay, timeout, chunk_size).
+    One failing file does not stop the others, except a full disk (DISK_FULL), which stops the batch: the files
+    not yet done come back DISK_FULL with the same message and make no requests. After cancel, jobs not yet started
+    come back CANCELLED and running ones stop within ~0.1 s, leaving their `.part`. Workers are daemon threads fed
+    from a plain queue and are never joined, so quitting Blender mid-job does not wait for them.
+    on_file_progress(job, bytes_done, total) and on_file_done(job, result) are called from the worker threads.
+    Extra kwargs go to download_stream (retries, retry_delay, timeout, chunk_size).
+
+    cancel=None uses the shared event (see cancel_all / pump_cancel) and clears it first. Call this from a
+    daemon thread (not the main thread) and call http_pool.refresh_verify() on the main thread beforehand.
     """
-    cancel = cancel or default_cancel
-    session = http_pool.get_session()  # resolved here, on the calling thread
-    results = {}
+    if cancel is None:
+        reset_cancel()
+        cancel = default_cancel
+    session = session or http_pool.get_session()
+    jobs = list(jobs)
+    todo = queue.Queue()
+    for job in jobs:
+        todo.put(job)
+    done = queue.Queue()
+    full = {}  # filled with the message once the disk is full
 
     def run(job):
+        if full:
+            return Result(DISK_FULL, full["msg"], dest=job.dest)
         if cancel():
-            res = Result(CANCELLED, f"Cancelled {job.dest.name}", dest=job.dest)
-        else:
-            res = download_stream(
-                job.url,
-                job.dest,
-                md5=job.md5,
-                size=job.size,
-                cancel=cancel,
-                session=session,
-                fallback_urls=job.fallback_urls,
-                progress=(lambda done, total, j=job: on_file_progress(j, done, total)) if on_file_progress else None,
-                **kwargs,
-            )
-        if on_file_done:
-            try:
-                on_file_done(job, res)
-            except Exception:
-                log.exception("on_file_done failed")
+            return Result(CANCELLED, f"Cancelled {job.dest.name}", dest=job.dest)
+        res = download_stream(
+            job.url,
+            job.dest,
+            md5=job.md5,
+            size=job.size,
+            cancel=cancel,
+            session=session,
+            fallback_urls=job.fallback_urls,
+            progress=(lambda d, total, j=job: on_file_progress(j, d, total)) if on_file_progress else None,
+            **kwargs,
+        )
+        if res.status == DISK_FULL:
+            full.setdefault("msg", res.message)
         return res
 
-    with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
-        futures = [(job, pool.submit(run, job)) for job in jobs]
-        for job, future in futures:
+    def worker():
+        while True:
             try:
-                results[job.key] = future.result()
-            except Exception as e:  # run() should not raise; keep one bad job from losing the rest
-                results[job.key] = Result(FAILED, f"[{type(e).__name__}] {e}", dest=job.dest)
+                job = todo.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                res = run(job)
+            except BaseException as e:  # noqa: BLE001 - one bad job must not lose the rest
+                res = Result(FAILED, f"[{type(e).__name__}] {e}", dest=job.dest)
+            if on_file_done:
+                try:
+                    on_file_done(job, res)
+                except Exception:
+                    log.exception("on_file_done failed")
+            done.put((job, res))
+
+    for _ in range(max(1, min(threads, len(jobs)))):
+        threading.Thread(target=worker, daemon=True).start()
+
+    results = {}
+    for _ in jobs:
+        job, res = done.get()
+        results[job.key] = res
     return results

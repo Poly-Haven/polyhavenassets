@@ -5,9 +5,14 @@ bytes and return errors, so everything runs offline. One opt-in test (env PHA_TE
 from the live service. Downloaded files go under E:\\pha_tests\\wp2\\ (PHA_TEST_WORK).
 """
 
+import errno
 import hashlib
+import importlib
+import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -93,6 +98,8 @@ class Handler(BaseHTTPRequestHandler):
             self._serve(MID)
         elif path == "/slow":  # ~6.4 MB at ~3 MB/s: long enough to cancel in the middle
             self._serve(MID, slow=0.02)
+        elif path == "/crawl":  # ~6.4 MB at ~320 KB/s: a download that is still running when Blender quits
+            self._serve(MID, slow=0.2)
         elif path == "/norange":
             self._serve(MID, honour_range=False, slow=0.01)
         elif path == "/drop":  # cuts the connection halfway, the first time only
@@ -155,9 +162,26 @@ def workdir(name):
     return d
 
 
+def enable_addon():
+    """Enable the add-on from the repo. Needs no fixture library (unlike fixtures.load_addon)."""
+    import addon_utils
+
+    if str(fixtures.REPO.parent) not in sys.path:
+        sys.path.insert(0, str(fixtures.REPO.parent))
+    addon_utils.enable(fixtures.PACKAGE, default_set=True)
+    importlib.import_module(fixtures.PACKAGE)
+
+
 def stream():
-    fixtures.load_addon()
-    return fixtures.addon_module("utils.download_stream")
+    enable_addon()
+    ds = importlib.import_module(f"{fixtures.PACKAGE}.utils.download_stream")
+    ds.reset_cancel()
+    return ds
+
+
+def pool_module():
+    enable_addon()
+    return importlib.import_module(f"{fixtures.PACKAGE}.utils.http_pool")
 
 
 def hits(path):
@@ -166,7 +190,7 @@ def hits(path):
 
 def test_small_file_and_headers():
     ds = stream()
-    pool = fixtures.addon_module("utils.http_pool")
+    pool = pool_module()
     d = workdir("small")
     with Server() as srv:
         res = ds.download_stream(srv.url + "/small", d / "a.jpg", md5=SMALL_MD5, size=len(SMALL), retry_delay=0)
@@ -195,7 +219,7 @@ def test_small_file_and_headers():
 def test_keepalive_reuse():
     """Sequential API-style requests reuse one TCP connection."""
     stream()
-    pool = fixtures.addon_module("utils.http_pool")
+    pool = pool_module()
     with Server() as srv:
         ports = set()
         orig = Handler.do_GET
@@ -241,14 +265,22 @@ def test_resume_and_cancel_leaves_part():
         check(dest.read_bytes() == MID and not part.exists(), "resumed file is byte-identical, .part gone")
 
 
-def test_resume_with_no_expected_md5_or_size():
+def test_no_md5_never_resumes_or_trusts_a_part():
     ds = stream()
     d = workdir("resume_nohash")
-    dest = d / "x.bin"
     with Server() as srv:
+        dest = d / "x.bin"
         ds.part_path(dest).write_bytes(MID[:1000])
         res = ds.download_stream(srv.url + "/mid", dest, retry_delay=0)
-        check(res.status == ds.OK and dest.read_bytes() == MID, "resume works without md5/size", repr(res))
+        check(res.status == ds.OK and dest.read_bytes() == MID, "without an md5 a .part is discarded and the file downloads whole", repr(res))
+        check(hits("/mid")[0][1] is None, "and no Range header is sent", str(hits("/mid")))
+
+        # A stale, complete-looking .part is not renamed on size alone
+        dest2 = d / "y.bin"
+        ds.part_path(dest2).write_bytes(bytes(len(SMALL)))
+        n = len(LOG)
+        res = ds.download_stream(srv.url + "/small", dest2, size=len(SMALL), retry_delay=0)
+        check(res.status == ds.OK and dest2.read_bytes() == SMALL and len(LOG) == n + 1, "a complete .part with no md5 is re-downloaded, not renamed", repr(res))
 
 
 def test_server_ignores_range_restarts():
@@ -298,7 +330,10 @@ def test_md5_mismatch():
     with Server() as srv:
         res = ds.download_stream(srv.url + "/wrong", dest, md5=SMALL_MD5, size=len(SMALL), retries=2, retry_delay=0)
         check(res.status == ds.FAILED and "md5" in res.message, "md5 mismatch fails", repr(res))
-        check(len(hits("/wrong")) == 3, "it retried twice before failing", str(len(hits("/wrong"))))
+        check(len(hits("/wrong")) == 2, "a mismatch is retried once, then the file fails", str(len(hits("/wrong"))))
+        check("md5" in res.message and "twice" in res.message, "the message says what happened", res.message)
+        res = ds.download_stream(srv.url + "/wrong", d / "fb.jpg", md5=SMALL_MD5, retries=3, retry_delay=0, fallback_urls=[srv.url + "/wrong"])
+        check(res.status == ds.FAILED and len(hits("/wrong")) == 4, "fallback URLs do not reset the mismatch limit", str(len(hits("/wrong"))))
         check(not dest.exists(), "no final file after md5 failure")
         check(not ds.part_path(dest).exists(), "no corrupt .part kept after md5 failure")
         check(all(h[1] is None for h in hits("/wrong")), "retries after a mismatch do not resume the corrupt data")
@@ -334,8 +369,9 @@ def test_http_errors_and_fallback():
     ds = stream()
     d = workdir("errors")
     with Server() as srv:
-        res = ds.download_stream(srv.url + "/404", d / "a", retries=1, retry_delay=0)
+        res = ds.download_stream(srv.url + "/404", d / "a", retries=3, retry_delay=5)
         check(res.status == ds.FAILED and "404" in res.message, "404 fails with the status in the message", repr(res))
+        check(len(hits("/404")) == 1, "404 is not retried", str(len(hits("/404"))))
         res = ds.download_stream(srv.url + "/500", d / "b", retries=2, retry_delay=0)
         check(res.status == ds.FAILED and len(hits("/500")) == 3, "500 is retried then fails", repr(res))
         check(not (d / "a").exists() and not (d / "b").exists(), "no files for errors")
@@ -548,12 +584,195 @@ def test_progress_callback():
         check(all(a[0] <= b[0] for a, b in zip(seen, seen[1:])), "progress never goes backwards on a clean download")
 
 
+def test_disk_full_stops_the_batch():
+    ds = stream()
+    d = workdir("diskfull")
+    real_open = ds._open
+
+    class Full:
+        def __init__(self, f):
+            self.f = f
+
+        def write(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.f.close()
+
+    ds._open = lambda path, mode: Full(real_open(path, mode))
+    try:
+        with Server() as srv:
+            jobs = [ds.FileJob(srv.url + "/small", d / f"f{i}.bin", md5=SMALL_MD5, key=i) for i in range(6)]
+            res = ds.download_many(jobs, threads=1, retry_delay=0)
+            check(all(r.status == ds.DISK_FULL for r in res.values()), "a full disk gives DISK_FULL for every remaining file", str({k: r.status for k, r in res.items()}))
+            check(len(hits("/small")) == 1, "and only one request was made", str(len(hits("/small"))))
+            check(all("disk space" in r.message for r in res.values()), "with one clear message", res[0].message)
+            check(not any(r.success for r in res.values()), "DISK_FULL is not a success")
+            check(not list(d.glob("*.bin")), "no final files")
+    finally:
+        ds._open = real_open
+
+
+def test_shared_cancel_event():
+    ds = stream()
+    d = workdir("event")
+    with Server() as srv:
+        ds.cancel_all()
+        res = ds.download_stream(srv.url + "/small", d / "a", retry_delay=0)
+        check(res.status == ds.CANCELLED and not hits("/small"), "cancel_all stops a default-cancel download before any request", repr(res))
+        res = ds.download_many([ds.FileJob(srv.url + "/small", d / "b", md5=SMALL_MD5, key="b")], retry_delay=0)
+        check(res["b"].status == ds.OK, "download_many with the default cancel clears a stale flag", repr(res))
+        ds.cancel_all()
+        res = ds.download_many([ds.FileJob(srv.url + "/small", d / "c", key="c")], cancel=lambda: False, retry_delay=0)
+        check(res["c"].status == ds.OK, "an explicit cancel callable ignores the shared flag", repr(res))
+        ds.reset_cancel()
+        check(ds.pump_cancel() is False, "pump_cancel is quiet while the property is clear")
+        bpy.context.window_manager.pha_props.progress_cancel = True
+        check(ds.pump_cancel() is True and ds.default_cancel(), "pump_cancel copies the add-on's cancel property into the event")
+        bpy.context.window_manager.pha_props.progress_cancel = False
+        ds.reset_cancel()
+
+
+def test_workers_never_touch_bpy():
+    """Worker threads read only the event and the cached SSL setting; bpy is poisoned for them here."""
+    ds = stream()
+    pool = pool_module()
+    d = workdir("nobpy")
+
+    class Poison:
+        def __getattr__(self, name):
+            raise AssertionError("bpy touched off the main thread: " + name)
+
+    touched = []
+    real_ds_bpy = sys.modules["bpy"]
+    pool.refresh_verify()
+    pool.bpy = Poison()
+    sys.modules["bpy"] = Poison()
+    try:
+        with Server() as srv:
+            def go():
+                try:
+                    jobs = [ds.FileJob(srv.url + "/small", d / f"f{i}", md5=SMALL_MD5, key=i) for i in range(4)]
+                    out = ds.download_many(jobs, threads=2, retry_delay=0)
+                    touched.append({k: r.status for k, r in out.items()})
+                    pool.close_session()
+                    pool.get_session()
+                except BaseException as e:  # noqa: BLE001
+                    touched.append(repr(e))
+
+            th = threading.Thread(target=go, daemon=True)
+            th.start()
+            th.join(20)
+    finally:
+        pool.bpy = real_ds_bpy
+        sys.modules["bpy"] = real_ds_bpy
+    check(touched and isinstance(touched[0], dict) and all(v == ds.OK for v in touched[0].values()), "downloads and get_session work with bpy unavailable to threads", str(touched))
+    check(pool.get_session(False) is not None and pool.verify_ssl() is False, "get_session(verify=...) sets and caches the SSL setting")
+    pool.refresh_verify()
+
+
+QUIT_CHILD = r"""
+import importlib, os, sys, threading, time
+from pathlib import Path
+repo = Path(os.environ["PHA_REPO"])
+sys.path.insert(0, str(repo.parent))
+import addon_utils
+addon_utils.enable(repo.name, default_set=True)
+ds = importlib.import_module(repo.name + ".utils.download_stream")
+pool = importlib.import_module(repo.name + ".utils.http_pool")
+pool.refresh_verify()
+mode = os.environ["PHA_QUIT_MODE"]
+url = os.environ["PHA_QUIT_URL"]
+out = Path(os.environ["PHA_QUIT_DIR"])
+started = threading.Event()
+res = {}
+jobs = [ds.FileJob(url + "/crawl", out / f"f{i}.bin", key=i) for i in range(3)]
+
+
+def prog(job, done, total):
+    if done > 100000:
+        started.set()
+
+
+def run():
+    res["r"] = ds.download_many(jobs, threads=1, on_file_progress=prog, retry_delay=0)
+
+
+th = threading.Thread(target=run, daemon=True)
+th.start()
+print("STARTED", started.wait(30), flush=True)
+if mode == "unregister":
+    addon_utils.disable(repo.name, default_set=True)  # the property group is gone now
+    print("PUMP", ds.pump_cancel(), flush=True)
+    th.join(5)
+    print("JOINED", not th.is_alive(), sorted(r.status for r in res.get("r", {}).values()), flush=True)
+print("CHILD_DONE", flush=True)
+"""
+
+
+def run_quit_child(mode):
+    work = workdir("quit_" + mode)
+    script = work / "quit_child.py"
+    script.write_text(QUIT_CHILD)
+    crash_before = {p: p.stat().st_mtime for p in Path(tempfile.gettempdir()).glob("*.crash.txt")}
+    with Server() as srv:
+        env = dict(os.environ, PHA_REPO=str(fixtures.REPO), PHA_QUIT_MODE=mode, PHA_QUIT_URL=srv.url, PHA_QUIT_DIR=str(work))
+        proc = subprocess.Popen(
+            [bpy.app.binary_path, "-b", "--factory-startup", "--python", str(script)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        )
+        lines, done_at = [], [None]
+
+        def reader():
+            for line in proc.stdout:
+                lines.append(line.rstrip())
+                if line.startswith("CHILD_DONE"):
+                    done_at[0] = time.monotonic()
+
+        rt = threading.Thread(target=reader, daemon=True)
+        rt.start()
+        try:
+            code = proc.wait(120)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            code = "timeout"
+        end = time.monotonic()
+        rt.join(5)
+    crashes = [p for p in Path(tempfile.gettempdir()).glob("*.crash.txt") if crash_before.get(p) != p.stat().st_mtime]
+    latency = end - done_at[0] if done_at[0] else None
+    return code, latency, lines, crashes, work
+
+
+def test_quit_mid_download():
+    stream()
+    code, latency, lines, crashes, work = run_quit_child("plain")
+    check(any(line.startswith("STARTED True") for line in lines), "quit test: the download was running", "\n".join(lines[-8:]))
+    check(code == 0, "quit mid-download: Blender exits with code 0", f"{code}")
+    check(latency is not None and latency < 5, f"quit mid-download: exits within 5 s of the script ending, 3 queued files at ~20 s each ({latency:.1f} s)", f"{latency}")
+    check(not crashes and not any("ACCESS_VIOLATION" in line for line in lines), "quit mid-download: no crash log", str(crashes))
+    check(not list(work.glob("*.bin")), "quit mid-download: only .part files are left")
+
+
+def test_quit_after_addon_disabled():
+    stream()
+    code, latency, lines, crashes, work = run_quit_child("unregister")
+    joined = next((line for line in lines if line.startswith("JOINED")), "")
+    check(joined.startswith("JOINED True"), "disabled add-on: pump_cancel/cancel_all stops the job and download_many returns", "\n".join(lines[-8:]))
+    check("cancelled" in joined and "ok" not in joined, "disabled add-on: every file reports cancelled", joined)
+    check(code == 0, "disabled add-on: Blender exits with code 0", f"{code}")
+    check(latency is not None and latency < 5, f"disabled add-on: exits promptly ({latency:.1f} s)", f"{latency}")
+    check(not crashes and not any("ACCESS_VIOLATION" in line for line in lines), "disabled add-on: no crash log", str(crashes))
+
+
 def test_live_service():
     if not __import__("os").environ.get("PHA_TEST_LIVE"):
         fixtures.skip("test_live_service", "set PHA_TEST_LIVE=1 to download one real 1K jpg")
         return
     ds = stream()
-    pool = fixtures.addon_module("utils.http_pool")
+    pool = pool_module()
     d = workdir("live")
     files = pool.get_json("https://api.polyhaven.com/files/rocky_terrain_02")
     entry = files["Diffuse"]["1k"]["jpg"]
@@ -569,7 +788,7 @@ if __name__ == "__main__":
         test_small_file_and_headers,
         test_keepalive_reuse,
         test_resume_and_cancel_leaves_part,
-        test_resume_with_no_expected_md5_or_size,
+        test_no_md5_never_resumes_or_trusts_a_part,
         test_server_ignores_range_restarts,
         test_stale_part_with_wrong_prefix,
         test_oversized_part_and_complete_part,
@@ -582,5 +801,10 @@ if __name__ == "__main__":
         test_download_many_isolation_and_bounds,
         test_download_many_cancel,
         test_progress_callback,
+        test_disk_full_stops_the_batch,
+        test_shared_cancel_event,
+        test_workers_never_touch_bpy,
+        test_quit_mid_download,
+        test_quit_after_addon_disabled,
         test_live_service,
     )

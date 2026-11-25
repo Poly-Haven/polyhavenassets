@@ -23,12 +23,27 @@ _lock = threading.Lock()
 _session = None
 
 
-def verify_ssl():
-    """The add-on's "disable SSL verification" preference, inverted. True when it cannot be read."""
+_verify = True  # the SSL preference as last read on the main thread
+
+
+def _read_verify_pref():
     try:
         return not bpy.context.preferences.addons[base_package].preferences.disable_ssl_verify
     except Exception:
         return True
+
+
+def refresh_verify():
+    """MAIN THREAD ONLY: read the "disable SSL verification" preference and keep it for worker threads, which must
+    never touch bpy (reading bpy.context off the main thread can crash Blender when it quits). Returns the value."""
+    global _verify
+    _verify = _read_verify_pref()
+    return _verify
+
+
+def verify_ssl():
+    """Whether to verify certificates: the preference as last read by refresh_verify(), True until then."""
+    return _verify
 
 
 def _make_session():
@@ -40,13 +55,22 @@ def _make_session():
     return session
 
 
-def get_session():
-    """The shared session (created on first use). Safe to call from any thread."""
-    global _session
+def get_session(verify=None):
+    """The shared session (created on first use). Safe to call from any thread.
+
+    verify: pass the SSL setting explicitly (read it with refresh_verify() on the main thread). When omitted, the
+    main thread re-reads the preference and any other thread uses the value from the last refresh_verify() call
+    (True before the first), so worker threads never touch bpy.
+    """
+    global _session, _verify
+    if verify is None:
+        verify = refresh_verify() if threading.current_thread() is threading.main_thread() else _verify
+    else:
+        _verify = bool(verify)
     with _lock:
         if _session is None:
             _session = _make_session()
-        _session.verify = verify_ssl()
+        _session.verify = verify
         return _session
 
 
