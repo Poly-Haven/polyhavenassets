@@ -105,6 +105,9 @@ def parent(mode):
                 bad = timed_out or proc.returncode != 0 or left or any(l.startswith(("FAIL", "EXCEPTION")) for l in rows)
                 if timed_out:
                     print(f"FAIL {tag}: hard timeout of {TIMEOUTS[mode]} s, Blender killed")
+                elif proc.returncode != 0:
+                    print(f"FAIL {tag}: Blender exited with code {proc.returncode} (hex {proc.returncode & 0xFFFFFFFF:#x}); the end of its output follows")
+                    print("\n".join(text.splitlines()[-8:]))
                 if left:
                     print(f"FAIL {tag}: {len(left)} Blender processes left behind")
                 failed += 1 if bad else 0
@@ -130,6 +133,11 @@ import fixtures  # noqa: E402
 
 TAG = os.environ.get("PHA_GUI_TAG", "{}.{}".format(*bpy.app.version[:2]))
 LOG = WORK / f"gui_bulk_download_{MODE}_{TAG}.log"
+# An access violation (a Blender crash) writes every Python thread's stack here, which says what was running
+import faulthandler  # noqa: E402
+
+WORK.mkdir(parents=True, exist_ok=True)
+faulthandler.enable(file=open(WORK / f"faulthandler_{MODE}_{TAG}.txt", "w"), all_threads=True)
 lines = []
 counts = {"passed": 0, "failed": 0}
 M = {}
@@ -416,7 +424,10 @@ def phase_a():
     yield 3.0
     check(len(prepares) == 1 and props().progress_total > 0, "clicking Bulk Download... in the Fetch menu started prepare")
     check(props().progress_total > 0, "status bar progress is up while preparing")
-    shot("preparing")
+    # Blender 4.5.8 crashes (access violation inside its own screen.screenshot operator) in about half the runs when a screenshot
+    # is taken while prepare runs, so this one is opt-in; 8 of 8 runs without it passed. The checks around it do not need it
+    if os.environ.get("PHA_GUI_PREPARING_SHOT"):
+        shot("preparing")
     yield from wait_dialog(n_before + 1)
     check(len(prepares) == 1, "one prepare run so far", len(prepares))
     st = state()
