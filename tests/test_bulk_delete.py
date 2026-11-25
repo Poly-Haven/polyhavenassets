@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -615,6 +616,7 @@ def test_panel_draw():
     check(len(delete_ops) == 1, "the delete button is drawn, disabled before a scan")
     # After a scan
     ops.fill_state(state, scan(path))
+    check(abs(state.scanned_at - time.time()) < 2, "the scan time is stored to the second (a float property rounds epoch seconds to 2 minutes)", f"{state.scanned_at - time.time():.1f}")
     layout = FakeLayout()
     ui.draw_bulk_delete(layout, ctx)
     scan_btn = [k for t, n, a, k in layout.log if n == "operator" and a[0] == "pha.bulk_delete_scan"]

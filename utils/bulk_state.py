@@ -406,7 +406,7 @@ class PHABulkState(bpy.types.PropertyGroup):
         get=_get_select_all,
         set=_set_select_all,
     )
-    scanned_at: bpy.props.FloatProperty(default=0, options={"HIDDEN"})  # noqa: F821
+    scanned_at: bpy.props.IntProperty(default=0, options={"HIDDEN"})  # noqa: F821  (epoch seconds: a float property is 32-bit and rounds them to 2 minutes)
 
 
 classes = (PHABulkItem, PHABulkState)
@@ -447,7 +447,7 @@ def _fill(state, assets, entries, disk, mode, selected, catalogs):
         items.foreach_set("selected", [s in want for s in d.slugs])
     state.active_index = -1
     d.recompute(state.resolutions)
-    state.scanned_at = time.time()
+    state.scanned_at = int(time.time())
     return d
 
 
