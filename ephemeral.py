@@ -6,3 +6,6 @@ recently_downloaded = []
 # we only pick one per session (see hand_check_news in __init__.py).
 news_item = None
 news_checked = False
+
+# The Bulk Download dialog's banner for a remembered job: {"kind": "interrupted" | "completed", "text": str}, or None.
+bulk_banner = None
