@@ -261,6 +261,35 @@ def test_setters_ignore_plain_datablocks():
     check(abs(col.pha_model_brightness - 1.5) < 1e-6, "an asset's model still takes a write")
 
 
+# 5. Draw code never subscripts a socket by name ----------------------------------------------------------------
+
+
+def hdri_world_drawn(world):
+    layout = FakeLayout()
+    state["panel"].draw_hdri_section(layout, bpy.context, state["targets"].resolve_world(bpy.context, world), state["panel"].PROPERTIES)
+    return layout
+
+
+def prop_labels(layout):
+    return [kwargs.get("text") for name, _args, kwargs in layout.log if name == "prop"]
+
+
+def test_hdri_draw_survives_a_missing_input():
+    setup()
+    fixtures.new_scene()
+    world = fixtures.append_hdri()
+    group = state["hdri"].find_group(world)
+    check({"Warmth", "Tint"} <= set(prop_labels(hdri_world_drawn(world))), "the full group draws Warmth and Tint")
+    for name in ("Warmth", "Tint"):
+        item = next(i for i in group.interface.items_tree if i.item_type == "SOCKET" and i.in_out == "INPUT" and i.name == name)
+        group.interface.remove(item)
+    try:
+        labels = prop_labels(hdri_world_drawn(world))
+        check(not {"Warmth", "Tint"} & set(labels) and {"Rotation", "Strength (EVs)", "Gamma"} <= set(labels), "a group without Warmth and Tint draws the rest", str(labels))
+    except KeyError as error:
+        check(False, "drawing a group without Warmth and Tint raised KeyError", repr(error))
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -273,4 +302,5 @@ if __name__ == "__main__":
         test_lod_switch_without_an_instance,
         test_scale_fix_can_be_reset,
         test_setters_ignore_plain_datablocks,
+        test_hdri_draw_survives_a_missing_input,
     )

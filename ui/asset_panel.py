@@ -159,7 +159,9 @@ def draw_hdri_section(layout, context, target, location):
         return
 
     def socket(col, name):
-        col.prop(node.inputs[name], "default_value", text=name)
+        sock = node.inputs.get(name)  # the group may have lost an input (renamed or removed by hand): skip its row
+        if sock is not None:
+            col.prop(sock, "default_value", text=name)
 
     col = body.column()
     col.enabled = ok
