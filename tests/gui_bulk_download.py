@@ -229,13 +229,16 @@ def find_blue_button():
     return best
 
 
-def click_download():
-    """Click the dialog's blue button (a generator); logs where it was found."""
+def click_download(before_click=None):
+    """Click the dialog's blue button (a generator); logs where it was found. before_click runs once the button is found, after
+    the screenshot and pixel search (which block the main thread for a few hundred ms) and just before the click."""
     spot = find_blue_button()
     log(f"INFO confirm button found at {spot}")
     if spot is None:
         check(False, "the confirm button is visible")
         return
+    if before_click:
+        before_click()
     yield from click(spot[0], spot[1] + 2)
 
 
@@ -569,8 +572,9 @@ def phase_b():
     summ = bs.summary(state())
     log(f"INFO selection: {summ.selected} assets, {summ.bytes} bytes")
     check(summ.bytes > 0, "there is something to download")
-    t_start = time.monotonic()
-    yield from click_download()
+    started = []  # the timer is watched from the click on, not from the test's own screenshot and pixel search before it
+    yield from click_download(before_click=lambda: started.append(time.monotonic()))
+    t_start = started[0]
     yield 2.0
     check(props().progress_total > 0 and "Bulk" in props().progress_word, "status bar shows the bulk job", props().progress_word)
     updates = []
@@ -594,6 +598,7 @@ def phase_b():
     check(sum(flips) >= 3, "clicks in the viewport are handled while the job runs", flips)
     run_ticks = [t for t in ticks if t_start <= t]
     gaps = [b - a for a, b in zip(run_ticks, run_ticks[1:])]
+    log(f"INFO timer ticks {len(run_ticks)}, largest gaps {[round(g, 3) for g in sorted(gaps)[-3:]]}")
     check(len(run_ticks) > 50 and max(gaps) <= 0.25, "a 0.1 s timer never gaps over 0.25 s while the job runs", f"{len(run_ticks)} ticks, max {max(gaps):.3f}s")
     jf = bj.load(lib)
     check(jf is not None and jf["state"] == "running", "job file says running", jf and jf["state"])
