@@ -10,10 +10,23 @@ class PHA_UL_bulk_assets(bpy.types.UIList):
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index, flt_flag):
         d = bulk_state.get_data(data)
-        cells = bulk_common.columns(layout)
+        delete = data.mode == "DELETE"
+        cells = bulk_common.columns(layout, mode=data.mode)
         cells[0].prop(item, "selected", text="")
         cells[1].label(text=item.name)
         if d is None:
+            return
+        if delete:  # Name, Type, On disk, Frees
+            cells[2].label(text=d.type_label[index])
+            cells[3].label(text=d.on_disk_label[index])
+            right = cells[4].row()
+            right.alignment = "RIGHT"
+            if d.bytes[index] < 0:
+                right.label(text="?")
+            elif d.bytes[index] == 0:
+                right.label(text="", icon="CHECKMARK")
+            else:
+                right.label(text=d.bytes_label[index])
             return
         cells[2].label(text=d.type_label[index])
         cells[3].label(text=d.max_label[index])

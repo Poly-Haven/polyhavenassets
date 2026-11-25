@@ -6,17 +6,22 @@ from ..utils import bulk_state
 # Column widths as shares of the row; the list rows and the header use the same chain so they line up.
 # checkbox, Name, Type, Max, On disk, Published, To download
 COLUMNS = (0.04, 0.28, 0.10, 0.10, 0.17, 0.13, 0.18)
+# The Bulk Delete list has no Max or Published column: checkbox, Name, Type, On disk, Frees
+COLUMNS_DELETE = (0.05, 0.37, 0.12, 0.26, 0.20)
+HEADERS_DELETE = (("NAME", "Name"), ("TYPE", "Type"), ("ON_DISK", "On disk"), ("SIZE", "Frees"))
 HEADERS = (("NAME", "Name"), ("TYPE", "Type"), ("MAX", "Max"), ("ON_DISK", "On disk"), ("DATE", "Published"), ("SIZE", "To download"))
 LIST_ID = {"DOWNLOAD": "bulk_download", "DELETE": "bulk_delete"}
 ROWS = 16
 
 
-def columns(layout, align=False):
-    """One sub-layout per column, splitting the row by COLUMNS (align=True makes the cells touch, for the header)."""
+def columns(layout, align=False, mode="DOWNLOAD"):
+    """One sub-layout per column, splitting the row by COLUMNS (COLUMNS_DELETE in delete mode; align=True makes the
+    cells touch, for the header)."""
+    shares = COLUMNS_DELETE if mode == "DELETE" else COLUMNS
     cells = []
     rest = layout
     left = 1.0
-    for share in COLUMNS[:-1]:
+    for share in shares[:-1]:
         split = rest.split(factor=share / left, align=align)
         cells.append(split.row(align=align))
         rest = split
@@ -51,12 +56,10 @@ def draw_filters(layout, state, show_new=True):
 def draw_header(layout, state):
     """Select-all checkbox, the six sort buttons (one `sort_by` enum, so exactly one is active) and the direction toggle."""
     row = layout.row()
-    cells = columns(row.row(align=True), align=True)
-    cells[0].prop(state, "select_all", text="")
     delete = state.mode == "DELETE"
-    for cell, (key, label) in zip(cells[1:], HEADERS):
-        if key == "SIZE" and delete:
-            label = "To free"
+    cells = columns(row.row(align=True), align=True, mode=state.mode)
+    cells[0].prop(state, "select_all", text="")
+    for cell, (key, label) in zip(cells[1:], HEADERS_DELETE if delete else HEADERS):
         cell.prop_enum(state, "sort_by", key, text=label)
     row.prop(state, "sort_reverse", text="", icon="SORT_DESC" if state.sort_reverse else "SORT_ASC", emboss=False)
 

@@ -389,10 +389,11 @@ def test_delete_mode():
     s = bs.summary(st)
     check(s.bytes == 520, "delete bytes are what is on disk at the chosen resolutions", s.bytes)
     check(s.size_text("DELETE") == "520 B to free", s.size_text("DELETE"))
-    check(row_text(st, "rock_a")[0][2] == "8K", "delete never shows (max)")
+    # The delete list has no Max column (checkbox, Name, Type, On disk, Frees); the label is still never "(max)"
+    check(not any("(max)" in (t or "") for t in row_text(st, "rock_a")[0]) and not any("(max)" in x for x in MODS["bs"].get_data(st).max_label), "delete never shows (max)")
     layout = FakeLayout()
     MODS["bc"].draw_header(layout, st)
-    check(any(k.get("text") == "To free" for n, a, k in layout.log if n == "prop_enum"), "header says To free")
+    check(any(k.get("text") == "Frees" for n, a, k in layout.log if n == "prop_enum"), "header says Frees")
     layout = FakeLayout()
     MODS["bc"].draw_list_block(layout, bpy.context, st)
     check(any(n == "template_list" and a[1] == "bulk_delete" for n, a, k in layout.log), "the delete list has its own list id")
