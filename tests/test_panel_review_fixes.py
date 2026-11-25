@@ -222,6 +222,45 @@ def test_scale_fix_can_be_reset():
     check(tuple(mapping.inputs["Scale"].default_value) == imported, "after fix, tiling and fix again, reset still restores the imported scale")
 
 
+# 4. The proxy setters act on Poly Haven assets only ------------------------------------------------------------
+
+
+def test_setters_ignore_plain_datablocks():
+    setup()
+    fixtures.new_scene()
+    tex_tree = state["tree"]
+    # a hand-made material with a Principled BSDF (what a user's own material looks like)
+    plain = bpy.data.materials.new("plain")
+    plain.use_nodes = True
+    names_before = sorted(n.name for n in plain.node_tree.nodes)
+    plain.pha_brightness = 1.5
+    plain.pha_saturation = 0.5
+    plain.pha_tint = (0.5, 0.6, 0.7)
+    plain.pha_roughness = 0.5
+    plain.pha_tiling = 3.0
+    plain.pha_projection = "BOX"
+    plain.pha_model_brightness = 1.5
+    check(sorted(n.name for n in plain.node_tree.nodes) == names_before and not tex_tree.is_modified(plain.node_tree), "writing pha_* on a plain material adds no nodes", str(sorted(n.name for n in plain.node_tree.nodes)))
+    check(plain.pha_brightness == 1.0, "and it still reads its default")
+    world = bpy.data.worlds.new("plain world")
+    world.pha_hdri_gamma = 2.0
+    world.pha_hdri_strength = 1.0
+    check(world.pha_hdri_gamma == 1.0 and world.pha_hdri_strength == 0.0, "writing pha_hdri_* on a plain world does nothing")
+    collection = bpy.data.collections.new("plain collection")
+    collection.pha_model_brightness = 1.5
+    check(collection.pha_model_brightness == 1.0, "writing pha_model_* on a plain collection does nothing")
+    # a material with the HDRI-like or texture-like structure that is not from the library: an appended asset's copy
+    mat, _plane = fixtures.append_texture()
+    mat.pha_brightness = 1.5
+    check(abs(mat.pha_brightness - 1.5) < 1e-6, "an asset's material still takes a write")
+    world = fixtures.append_hdri()
+    world.pha_hdri_gamma = 2.0
+    check(abs(world.pha_hdri_gamma - 2.0) < 1e-6, "an asset's world still takes a write")
+    col, _empty = fixtures.append_model(fixtures.MODEL_MULTI)
+    col.pha_model_brightness = 1.5
+    check(abs(col.pha_model_brightness - 1.5) < 1e-6, "an asset's model still takes a write")
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -233,4 +272,5 @@ if __name__ == "__main__":
         test_scale_fix_with_no_user_leaves_the_mapping_alone,
         test_lod_switch_without_an_instance,
         test_scale_fix_can_be_reset,
+        test_setters_ignore_plain_datablocks,
     )

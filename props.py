@@ -32,6 +32,12 @@ def _add(owner, name, prop):
     _REGISTERED.append((owner, name))
 
 
+def _is_asset(id_block):
+    """True for a datablock of a Poly Haven asset that is local to this file. The setters act on this alone: the properties
+    exist on every World, Material and Collection, and writing one on a plain material must not add nodes to it."""
+    return bool(targets.asset_id_of(bpy.context, id_block))
+
+
 # --- HDRI (World) ---------------------------------------------------------------------------------------------
 
 HDRI_PROPS = {
@@ -50,7 +56,8 @@ def _hdri_property(control, label, description):
         return hdri.get_value(self, control)
 
     def set_(self, value):
-        hdri.set_value(self, control, value)
+        if _is_asset(self):
+            hdri.set_value(self, control, value)
 
     if control == hdri.MIRROR:
         return bpy.props.BoolProperty(name=label, description=description, get=get, set=set_, options=set())
@@ -106,7 +113,8 @@ def _material_float(control, kwargs, default=1.0):
         return default if value is None else float(value)
 
     def set_(self, value):
-        controls.set_value(self, control, value)
+        if _is_asset(self):
+            controls.set_value(self, control, value)
 
     return bpy.props.FloatProperty(get=get, set=set_, **kwargs)
 
@@ -130,7 +138,8 @@ def _rotation_property():
         return 0.0 if value is None else float(value)
 
     def set_(self, value):
-        controls.set_value(self, tree.ROTATION, value)
+        if _is_asset(self):
+            controls.set_value(self, tree.ROTATION, value)
 
     return bpy.props.FloatProperty(
         name="Rotation",
@@ -169,7 +178,8 @@ def _surface_property():
         return _SURFACE_IDS.index(mode if mode in _SURFACE_IDS else tree.BOTH)
 
     def set_(self, value):
-        controls.set_value(self, tree.SURFACE_MODE, _SURFACE_IDS[value])
+        if _is_asset(self):
+            controls.set_value(self, tree.SURFACE_MODE, _SURFACE_IDS[value])
 
     return bpy.props.EnumProperty(
         name="Detail",
@@ -195,7 +205,8 @@ def _projection_property():
         return _PROJECTION_IDS.index(value if value in _PROJECTION_IDS else tree.UV)
 
     def set_(self, value):
-        controls.set_value(self, tree.PROJECTION, _PROJECTION_IDS[value])
+        if _is_asset(self):
+            controls.set_value(self, tree.PROJECTION, _PROJECTION_IDS[value])
 
     return bpy.props.EnumProperty(
         name="Projection",
@@ -213,7 +224,8 @@ def _size_property():
         return 1.0 if value is None else float(value)
 
     def set_(self, value):
-        controls.set_value(self, tree.SIZE, value)
+        if _is_asset(self):
+            controls.set_value(self, tree.SIZE, value)
 
     low, high = controls.LIMITS[tree.SIZE]
     return bpy.props.FloatProperty(
@@ -266,8 +278,9 @@ def _adjust_property(control, access):
         return 1.0 if value is None else float(value)
 
     def set_(self, value):
-        controls.set_model(_model_materials(self), control, value)
-        sections.forget("model")
+        if _is_asset(self):
+            controls.set_model(_model_materials(self), control, value)
+            sections.forget("model")
 
     return bpy.props.FloatProperty(get=get, set=set_, **kwargs)
 
@@ -283,6 +296,8 @@ def _tint_property(access):
         return default if value is None else tuple(value)
 
     def set_(self, value):
+        if not _is_asset(self):
+            return
         if access == "texture":
             controls.set_value(self, tree.TINT, value)
         else:
