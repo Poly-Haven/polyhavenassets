@@ -333,6 +333,39 @@ def test_linked_reason_has_no_trailing_period():
     check(len(reasons) == 1 and not next(iter(reasons)).endswith("."), "the linked reason reads the same everywhere, without a period", str(reasons))
 
 
+# 8. Fix Texture Scale stays available when the Mapping is not recognised ---------------------------------------
+
+
+def mapping_drawn(mat):
+    layout = FakeLayout()
+    target = state["targets"].resolve_material(bpy.context, mat)
+    info = state["tree"].analyse(mat)
+    state["panel"].draw_mapping_section(layout, bpy.context, target, info, state["panel"].PROPERTIES)
+    return layout, info
+
+
+def test_scale_fix_offered_without_a_recognised_mapping():
+    setup()
+    fixtures.new_scene()
+    mat, _plane = fixtures.append_texture()
+    layout, info = mapping_drawn(mat)
+    fix = [kw for n, _a, kw in layout.log if n == "operator" and _a == ("pha.tex_scale_fix",)]
+    check(info.available(state["tree"].TILING) and len(fix) == 1 and fix[0].get("text") == "", "a normal texture: Fix Texture Scale is the icon button in the Tiling row")
+    nodes = mat.node_tree.nodes  # a second Mapping node in the chain: the tree is no longer recognised
+    image = next(n for n in nodes if n.type == "TEX_IMAGE")
+    extra = nodes.new("ShaderNodeMapping")
+    mat.node_tree.links.new(extra.outputs["Vector"], image.inputs["Vector"])
+    layout, info = mapping_drawn(mat)
+    fix = [kw for n, _a, kw in layout.log if n == "operator" and _a == ("pha.tex_scale_fix",)]
+    check(not info.available(state["tree"].TILING), "with an extra Mapping node Tiling is unavailable")
+    check(len(fix) == 1, "Fix Texture Scale is still drawn", str(layout.summary()))
+    check(fix and fix[0].get("text") != "", "as a labelled button of its own", str(fix))
+    before = tuple(extra.inputs["Scale"].default_value)
+    with bpy.context.temp_override(pha_target_id=mat):
+        result = bpy.ops.pha.tex_scale_fix()
+    check(result == {"FINISHED"} and tuple(extra.inputs["Scale"].default_value) != before, "and the operator still works on that material", str(result))
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -348,4 +381,5 @@ if __name__ == "__main__":
         test_hdri_draw_survives_a_missing_input,
         test_legacy_world_draws_as_before,
         test_linked_reason_has_no_trailing_period,
+        test_scale_fix_offered_without_a_recognised_mapping,
     )

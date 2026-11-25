@@ -210,10 +210,13 @@ def draw_mapping_section(layout, context, target, info, location):
     if info.available(tex_tree.PROJECTION) or not target.editable:
         draw_projection_rows(body, context, target, info, location)
 
+    fix_in_row = info.available(tex_tree.TILING)
+
     def tiling(col):
         row = col.row(align=True)
         row.prop(material, "pha_tiling")
-        row.operator("pha.tex_scale_fix", text="", icon="CON_SIZELIMIT")
+        if fix_in_row:
+            row.operator("pha.tex_scale_fix", text="", icon="CON_SIZELIMIT")
 
     if box:
         rows = [
@@ -223,6 +226,12 @@ def draw_mapping_section(layout, context, target, info, location):
     else:
         rows = [(tex_tree.TILING, tiling), (tex_tree.ROTATION, lambda col: col.prop(material, "pha_rotation"))]
     _rows(body, target.editable, info.reason, rows)
+    if not box and not fix_in_row:
+        # Fix Texture Scale never needed the Tiling control (v1.2.3 had it whatever the Mapping looked like): without
+        # the Tiling row to sit in, it is drawn on its own
+        col = body.column()
+        col.enabled = target.editable
+        col.operator("pha.tex_scale_fix", icon="CON_SIZELIMIT")
 
 
 def draw_surface_section(layout, context, target, info, location):
