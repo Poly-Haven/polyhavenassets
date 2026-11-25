@@ -5,8 +5,11 @@ and, if they are fine, starts the job. A refused OK (nothing selected, not enoug
 again at once, with everything as it was, from a timer, because an operator cannot reopen its own dialog from execute().
 
 The job is a modal operator with a 0.1 s window timer, like Fetch: the work is utils/bulk_download_job.py on a daemon thread
-that never touches bpy, and the timer copies the status bar's cancel flag to the shared event and the thread's progress
+that never touches bpy, and the timer copies the status bar's cancel flag to the job's own event and the thread's progress
 to the status bar. register()/unregister() at the bottom handle everything the feature needs (the list too).
+
+Each job (and each prepare) owns its cancel event and nothing clears it, and nothing new starts while an earlier job's thread
+is still alive (utils/live_jobs.py): a cancelled job that has not stopped yet can never come back to life.
 """
 
 import json
@@ -20,7 +23,7 @@ import bpy
 
 from .. import ephemeral
 from ..ui import bulk_banner, bulk_common
-from ..utils import bulk_job, bulk_prepare, bulk_remember, bulk_state, download_stream, http_pool, progress
+from ..utils import bulk_job, bulk_prepare, bulk_remember, bulk_state, download_stream, http_pool, live_jobs, progress
 from ..utils.abspath import abspath
 from ..utils.bulk_download_job import BulkDownloadJob, terminate_children
 from ..utils.bulk_plan import SPARE_BYTES, enough_space, format_bytes
@@ -124,6 +127,8 @@ def final_report(result, done_bytes):
             f"Out of disk space: the bulk download stopped after {format_bytes(done_bytes)}. "
             "Free some space, then open Bulk Download again to continue."
         )
+    if r.network_down:
+        return "ERROR", r.network_down
     if r.cancelled:
         return "INFO", f"Cancelled after {format_bytes(done_bytes)}. Open Bulk Download again to resume."
     text = f"Bulk download finished: {format_bytes(r.bytes)}, {r.assets_done} asset{'' if r.assets_done == 1 else 's'}"
@@ -145,7 +150,6 @@ def new_job(state, lib_dir):
     Main thread: reads Blender's executable and the SSL preference here so the worker never touches bpy."""
     entries, assets = ordered_selection(state)
     http_pool.refresh_verify()
-    download_stream.reset_cancel()
     job = BulkDownloadJob(
         lib_dir, entries, assets, state.resolutions, bpy.app.binary_path, http_pool.get_session(), bulk_prepare.API_BASE
     )
@@ -154,7 +158,7 @@ def new_job(state, lib_dir):
 
 def final_record(record, result):
     """The job file's content once the run has ended: completed (failed assets listed) or interrupted."""
-    interrupted = result.cancelled or bool(result.disk_full) or bool(result.error)
+    interrupted = result.cancelled or bool(result.disk_full) or bool(result.network_down) or bool(result.error)
     return dict(
         record,
         state=bulk_job.INTERRUPTED if interrupted else bulk_job.COMPLETED,
@@ -180,7 +184,7 @@ def open_dialog(context, result):
         except (OSError, ValueError):
             assets = {}
     state = context.window_manager.pha_props.bulk_download
-    bulk_remember.begin(state, assets, result, bulk_job.load(lib_dir))
+    bulk_remember.begin(state, assets, result, bulk_job.load(lib_dir), library=str(lib_dir))
     try:
         read_space(lib_dir)
     except OSError:
@@ -211,7 +215,7 @@ class PHA_OT_bulk_download(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.window_manager.pha_props.progress_total == 0
+        return live_jobs.idle(cls, context)
 
     def invoke(self, context, event):
         state = context.window_manager.pha_props.bulk_download
@@ -274,21 +278,20 @@ class PHA_OT_bulk_download_job(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.window_manager.pha_props.progress_total == 0
+        return live_jobs.idle(cls, context)
 
     def _stop_timer(self, context):
         if self._timer is not None:
-            try:
-                context.window_manager.event_timer_remove(self._timer)
-            except Exception:
-                pass
+            live_jobs.remove_timer(context.window_manager, self._timer)
             self._timer = None
 
     def modal(self, context, event):
         if event.type != "TIMER":
             return {"PASS_THROUGH"}
         job = self._job
-        cancelling = download_stream.pump_cancel()  # the status bar's X (or cancel_all) -> the shared event
+        cancelling = download_stream.user_cancel_requested() or job.event.is_set()  # the status bar's X (or cancel_all)
+        if cancelling:
+            job.stop()  # this job's own event: the only one this operator ever sets
         done, total, label = job.progress()
         props = context.window_manager.pha_props
         if total:
@@ -306,8 +309,12 @@ class PHA_OT_bulk_download_job(bpy.types.Operator):
         self._stop_timer(context)
         progress.end(context)
         result = job.result
-        if not job.finished.is_set():  # a stream that would not stop in time: the thread ends by itself
+        if job.finished.is_set():
+            if job.thread is not None:
+                job.thread.join(0.5)  # it is on its way out: the next job may start at once
+        else:  # a stream that would not stop in time: the thread ends by itself, and nothing new starts until it has
             result.cancelled = True
+            job.stop()
         level, text = final_report(result, done)
         self.report({level}, text)
         log.info(text)
@@ -322,9 +329,37 @@ class PHA_OT_bulk_download_job(bpy.types.Operator):
         return {"CANCELLED"} if result.cancelled else {"FINISHED"}
 
     def cancel(self, context):
-        """Blender ends the modal from outside: the add-on is unregistered, a file is loaded or Blender quits. The worker
-        threads stop at their next poll; the job file keeps saying "running", which the next dialog reads as interrupted."""
-        download_stream.cancel_all()
+        """Blender ends the modal from outside: a file is loaded (File > Open or New) or Blender quits. (Unregistering the
+        add-on frees the modal without calling this: __init__.unregister() cancels the jobs through utils/live_jobs.)
+        The job stops at its next poll, the job file says "interrupted" with what was left, and the console says so."""
+        job = self._job
+        if job is not None:
+            job.stop()
+            if self._record is not None:
+                done, total, _label = job.progress()
+                job.result.cancelled = True
+                try:
+                    bulk_job.save(
+                        job.lib_dir,
+                        dict(
+                            self._record,
+                            state=bulk_job.INTERRUPTED,
+                            finished_at=time.time(),
+                            remaining_bytes=max(0, total - done),
+                            failed=list(job.result.failed),
+                        ),
+                    )
+                except OSError as e:
+                    log.warning(f"Could not save the bulk download job: {e}")
+            text = (
+                "The bulk download was stopped because the file was changed or Blender is closing. "
+                "Open Bulk Download again to resume."
+            )
+            log.warning(text)  # the system console
+            try:
+                self.report({"WARNING"}, text)  # and the status bar / Info editor, if the operator can still report
+            except Exception as e:
+                log.warning(f"(the Info editor report from cancel() was not possible: {type(e).__name__}: {e})")
         terminate_children()
         self._stop_timer(context)
         try:
@@ -335,6 +370,9 @@ class PHA_OT_bulk_download_job(bpy.types.Operator):
     def execute(self, context):
         wm = context.window_manager
         state = wm.pha_props.bulk_download
+        if live_jobs.busy():
+            self.report({"WARNING"}, live_jobs.STILL_STOPPING)
+            return {"CANCELLED"}
         lib_dir, error = library_dir(context)
         if error:
             self.report({"ERROR"}, error)
@@ -353,7 +391,7 @@ class PHA_OT_bulk_download_job(bpy.types.Operator):
         job.start()
         self.report({"INFO"}, "Bulk download running in the background...")
         self._cancel_at = None
-        self._timer = wm.event_timer_add(0.1, window=context.window)
+        self._timer = live_jobs.add_timer(wm, context.window)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 

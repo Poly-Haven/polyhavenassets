@@ -70,7 +70,7 @@ def gui_args(exe, geometry=("100", "100", "1500", "900")):
 
 
 GUI_GEOMETRY = {"gui_bulk_delete": ("100", "40", "900", "1100")}  # the others use 100 100 1500 900
-GUI_OWN_PARENT = {"gui_bulk_download": ("scenario", "quit", "disable"), "gui_bulk_prepare_quit": (None,)}  # start their own Blenders
+GUI_OWN_PARENT = {"gui_bulk_download": ("scenario", "quit", "disable", "newfile"), "gui_bulk_prepare_quit": (None,)}  # start their own Blenders
 GUI_TIMEOUT = 1200
 GUI_MEASUREMENTS = {"gui_bulk_list"}
 

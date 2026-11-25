@@ -1,8 +1,7 @@
 import bpy
 import logging
-import threading
 from .. import ephemeral
-from ..utils import download_stream, http_pool, progress
+from ..utils import download_stream, http_pool, live_jobs, progress
 from ..utils.abspath import abspath
 from ..utils.bulk_prepare import PrepareState, fetch_asset_list, run_prepare
 from ..utils.early_access import early_access
@@ -49,12 +48,12 @@ class PHA_OT_bulk_download_prepare(bpy.types.Operator):
     def poll(cls, context):
         if bpy.app.version_string < "3.2.0":
             return False
-        return context.window_manager.pha_props.progress_total == 0
+        return live_jobs.idle(cls, context)
 
     def _finish(self, context):
         wm = context.window_manager
         if self._timer is not None:
-            wm.event_timer_remove(self._timer)
+            live_jobs.remove_timer(wm, self._timer)
             self._timer = None
         progress.end(context)
 
@@ -64,8 +63,8 @@ class PHA_OT_bulk_download_prepare(bpy.types.Operator):
         props = context.window_manager.pha_props
         state = self.job.state
 
-        if download_stream.pump_cancel():  # copies the statusbar X (progress_cancel) into the shared event
-            # The statusbar X, or cancel_all() from unregister. Ends now: the worker notices on its next poll, writes nothing and opens nothing.
+        if download_stream.user_cancel_requested() or state.cancelled:  # the statusbar X (or cancel_all)
+            # Ends now: the worker notices on its next poll, writes nothing and opens nothing. Its own event; nobody clears it.
             state.request_cancel()
             self._finish(context)
             self.report({"INFO"}, "Bulk download preparation cancelled")
@@ -95,9 +94,15 @@ class PHA_OT_bulk_download_prepare(bpy.types.Operator):
         Blender quits. The worker stops at its next poll and writes nothing."""
         if self.job is not None:
             self.job.state.request_cancel()
-        self._finish(context)
+        try:
+            self._finish(context)
+        except Exception:  # the add-on's properties may be gone already
+            log.exception("Bulk Download prepare: could not clean up after the operator was cancelled from outside")
 
     def execute(self, context):
+        if live_jobs.busy():
+            self.report({"WARNING"}, live_jobs.STILL_STOPPING)
+            return {"CANCELLED"}
         asset_lib = get_asset_lib(context)
         if asset_lib is None:
             self.report({"ERROR"}, 'First open Preferences > File Paths and create an asset library named "Poly Haven"')
@@ -110,7 +115,6 @@ class PHA_OT_bulk_download_prepare(bpy.types.Operator):
         # Everything that needs bpy is read here, on the main thread, and handed to the worker
         job = self.job = _Job()
         http_pool.refresh_verify()  # the SSL preference, read here once; threads reuse it and never touch bpy
-        download_stream.reset_cancel()
         session = http_pool.get_session()
         state = job.state
 
@@ -130,9 +134,8 @@ class PHA_OT_bulk_download_prepare(bpy.types.Operator):
                 job.error = f"[{type(e).__name__}] Preparing bulk download failed: {e}"
 
         progress.init(context, 1, word="Preparing bulk download")  # Holds poll() shut; the real total comes later
-        self.th = threading.Thread(target=work, name="pha_bulk_prepare", daemon=True)
-        self.th.start()
+        self.th = live_jobs.spawn("pha_bulk_prepare", state.event, work).thread
         wm = context.window_manager
-        self._timer = wm.event_timer_add(0.1, window=context.window)
+        self._timer = live_jobs.add_timer(wm, context.window)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}

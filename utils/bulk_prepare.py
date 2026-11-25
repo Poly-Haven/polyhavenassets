@@ -29,12 +29,15 @@ from time import monotonic
 
 from . import sizes_cache
 from .asset_paths import find_asset_dir
-from .bulk_plan import Entry, normalize_files, scan_asset
+from .bulk_plan import Entry, asset_state, normalize_files, scan_asset
 
 log = logging.getLogger(__name__)
 
 API_BASE = "https://api.polyhaven.com"
 FETCH_WORKERS = 16
+RETRY_DELAY = 1.0  # seconds before another try of a /files request that was refused or failed
+RETRY_AFTER_CAP = 30.0  # the longest wait a Retry-After header may ask for
+FETCH_TRIES = 3
 DISK_WORKERS = 8
 TIMEOUT = (10, 30)
 POLL = 0.05  # seconds between cancel checks while waiting for workers
@@ -58,8 +61,12 @@ class PrepareState:
         self.total = 0  # steps in the whole run; 0 until known
         self.text = "Preparing"
         self.requests = 0  # /files requests made
-        self._cancel = threading.Event()
+        self._cancel = threading.Event()  # this job's own flag: nothing clears it
         self._lock = threading.Lock()
+
+    @property
+    def event(self):
+        return self._cancel
 
     def request_cancel(self):
         self._cancel.set()
@@ -80,6 +87,7 @@ class DiskRes:
     present_bytes: int = 0
     missing_bytes: int = 0
     complete: bool = False
+    files: int = 0  # Bulk Delete: how many files a delete of this resolution removes (.part leftovers included)
 
 
 @dataclass
@@ -88,6 +96,7 @@ class PrepareResult:
     disk: dict = field(default_factory=dict)  # slug -> {res key: DiskRes}; {} for assets not built
     sources: dict = field(default_factory=dict)  # slug -> SOURCE_*, only for assets with sizes
     errors: dict = field(default_factory=dict)  # slug -> message, for assets left unknown
+    needs_build: dict = field(default_factory=dict)  # slug -> True for built assets that are changed, locked or unreadable
     assets: dict = field(default_factory=dict)  # {slug: asset dict} of the list used (set by the operator, for the dialog)
     requests: int = 0
     cache_writes: int = 0
@@ -115,20 +124,37 @@ def _from_info(folder, files_hash, type, slug):
         return None
 
 
+def _retry_wait(res, attempt):
+    """Seconds to wait before another try: the server's Retry-After (whole seconds) when it sent one, else a short step that
+    grows with the attempt, never more than RETRY_AFTER_CAP."""
+    after = None
+    try:
+        after = float(res.headers.get("Retry-After")) if res is not None else None
+    except (TypeError, ValueError, AttributeError):
+        after = None
+    wait = after if after is not None and after >= 0 else RETRY_DELAY * (attempt + 1)
+    return min(RETRY_AFTER_CAP, wait)
+
+
 def _from_network(session, base, slug, type, state):
-    """(res_files, None) or (None, message). One quick retry for a connection error or a 5xx."""
+    """(res_files, None) or (None, message). A connection error, a 429 or a 5xx is tried again after a pause (the server's
+    Retry-After, up to RETRY_AFTER_CAP), FETCH_TRIES times in all; the pause ends at once on cancel."""
     url = f"{base}/files/{slug}"
     message = ""
-    for _attempt in range(2):
+    last = None  # the previous attempt's response, for its Retry-After
+    for attempt in range(FETCH_TRIES):
         if state.cancelled:
             return None, "cancelled"
+        if attempt and state.event.wait(_retry_wait(last, attempt - 1)):
+            return None, "cancelled"
         state.count_request()
+        last = None
         try:
-            res = session.get(url, timeout=TIMEOUT)
+            res = last = session.get(url, timeout=TIMEOUT)
         except Exception as e:
             message = f"[{type_name(e)}] Error retrieving {url}"
             continue
-        if res.status_code >= 500:
+        if res.status_code == 429 or res.status_code >= 500:
             message = f"Error retrieving file list for {slug}, status code: {res.status_code}"
             continue
         if res.status_code != 200:
@@ -306,14 +332,18 @@ def run_prepare(lib_dir, assets, state=None, session=None, api_base=None, limit_
         folder = find_asset_dir(lib_dir, slug, a.get("type"))
         res_files = res_by_slug.get(slug)
         if folder is None or not res_files:
-            return {}
-        return {
+            return {}, False
+        disk = {
             res: DiskRes(s.present_bytes, s.missing_bytes, s.complete)
             for res, s in scan_asset(folder, res_files).items()
         }
+        return disk, asset_state(folder, a.get("files_hash")) != "ok"
 
-    def disk_done(slug, disk):
-        result.disk[slug] = disk or {}
+    def disk_done(slug, out):
+        disk, rebuild = out if out else ({}, False)
+        result.disk[slug] = disk
+        if rebuild:
+            result.needs_build[slug] = True
 
     if not _pool(state, slugs, check_disk, DISK_WORKERS, disk_done, "Checking files on disk"):
         return None
@@ -332,7 +362,9 @@ def run_prepare(lib_dir, assets, state=None, session=None, api_base=None, limit_
 
     for slug in slugs:
         a = assets[slug]
-        result.entries.append(Entry(slug, a.get("type"), res_by_slug.get(slug), a.get("files_hash")))
+        result.entries.append(
+            Entry(slug, a.get("type"), res_by_slug.get(slug), a.get("files_hash"), result.needs_build.get(slug, False))
+        )
     result.requests = state.requests
     result.seconds = monotonic() - t0
     state.phase = PHASE_DONE

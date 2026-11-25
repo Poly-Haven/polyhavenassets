@@ -7,16 +7,17 @@ bpy (utils/bulk_delete.py); these operators own the main-thread side: the progre
     pha.bulk_delete_run       the delete, which re-plans from disk again and only removes files the user confirmed
 
 Only resolution files above 1K are ever removed (see utils/bulk_delete.py). Registered by ui/prefs_bulk_delete.py.
+
+Every job owns its cancel Event (utils/live_jobs.py), and no job may start while an earlier job's thread is still alive.
 """
 
 import json
 import logging
 import os
-import threading
 
 import bpy
 
-from ..utils import bulk_state, download_stream, progress
+from ..utils import bulk_state, download_stream, live_jobs, progress
 from ..utils import bulk_delete as engine
 from ..utils.abspath import abspath
 from ..utils.bulk_plan import format_bytes
@@ -96,30 +97,32 @@ class _ThreadedOperator:
 
     @classmethod
     def poll(cls, context):
-        return context.window_manager.pha_props.progress_total == 0
+        return live_jobs.idle(cls, context)
 
     def start(self, context, work, *args):
+        if live_jobs.busy():  # an earlier job's thread is still stopping
+            self.report({"WARNING"}, live_jobs.STILL_STOPPING)
+            return {"CANCELLED"}
         job = self.job = _Job()
-        download_stream.reset_cancel()
+        word = self.word  # the thread must not read the operator (an RNA struct)
 
         def run():
             try:
                 job.result = work(job.state, *args)
             except Exception as e:
-                log.exception(f"{self.word} failed")
-                job.error = f"[{type(e).__name__}] {self.word} failed: {e}"
+                log.exception(f"{word} failed")
+                job.error = f"[{type(e).__name__}] {word} failed: {e}"
 
-        progress.init(context, 1, word=self.word)  # Holds poll() shut; the real total comes with the first update
-        self.th = threading.Thread(target=run, name="pha_bulk_delete", daemon=True)
-        self.th.start()
+        progress.init(context, 1, word=word)  # Holds poll() shut; the real total comes with the first update
+        self.th = live_jobs.spawn("pha_bulk_delete", job.state.event, run).thread
         wm = context.window_manager
-        self._timer = wm.event_timer_add(0.1, window=context.window)
+        self._timer = live_jobs.add_timer(wm, context.window)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def _finish(self, context):
         if self._timer is not None:
-            context.window_manager.event_timer_remove(self._timer)
+            live_jobs.remove_timer(context.window_manager, self._timer)
             self._timer = None
         progress.end(context)
 
@@ -127,7 +130,7 @@ class _ThreadedOperator:
         if event.type != "TIMER":
             return {"PASS_THROUGH"}
         state = self.job.state
-        if download_stream.pump_cancel():  # the statusbar X
+        if download_stream.user_cancel_requested():  # the statusbar X: this job's own flag, nobody else's
             state.request_cancel()
         if state.total:
             context.window_manager.pha_props.progress_total = state.total
@@ -145,7 +148,10 @@ class _ThreadedOperator:
         """Blender ends the modal from outside (add-on disabled, file loaded, quit): stop the worker, write nothing."""
         if self.job is not None:
             self.job.state.request_cancel()
-        self._finish(context)
+        try:
+            self._finish(context)
+        except Exception:  # the add-on's properties may be gone already
+            log.exception("Bulk Delete: could not clean up after the operator was cancelled from outside")
 
 
 # --- Scan -----------------------------------------------------------------------------------------------------
@@ -211,7 +217,7 @@ class PHA_OT_bulk_delete(_ThreadedOperator, bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return super().poll(context) and pending is None
+        return live_jobs.idle(cls, context) and pending is None
 
     def execute(self, context):
         global last_report
@@ -304,7 +310,7 @@ class PHA_OT_bulk_delete_run(_ThreadedOperator, bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return super().poll(context) and pending is not None
+        return live_jobs.idle(cls, context) and pending is not None
 
     def execute(self, context):
         global pending

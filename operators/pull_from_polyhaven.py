@@ -14,7 +14,7 @@ from ..utils.get_asset_lib import get_asset_lib
 from ..utils.get_asset_list import get_asset_list
 from ..utils.abspath import abspath
 from ..utils.asset_paths import asset_dir
-from ..utils import progress
+from ..utils import live_jobs, progress
 from .. import __package__ as base_package
 
 log = logging.getLogger(__name__)
@@ -239,6 +239,7 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
 
             if not self.th.is_alive():
                 log.debug("FINISHED ALL THREADS")
+                live_jobs.remove_timer(context.window_manager, self._timer)
                 progress.end(context)
                 self.th.join()
                 prog_word = "Revalidated" if self.revalidate else "Downloaded"
@@ -335,6 +336,6 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
         context.window_manager.pha_props.new_assets = 0
 
         wm = context.window_manager
-        self._timer = wm.event_timer_add(0.1, window=context.window)
+        self._timer = live_jobs.add_timer(wm, context.window)  # unregister() removes it if the add-on is disabled mid-fetch
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}

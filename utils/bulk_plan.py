@@ -377,6 +377,7 @@ class Entry:
     type: int  # 0 HDRI, 1 texture, 2 model
     res_files: dict = None  # normalized file list; None or empty when the asset's sizes are unknown
     files_hash: str = None  # from the asset list, to detect changed assets
+    needs_build: bool = False  # built in the library but "changed" or "locked" (asset_state != "ok"): a download redoes its 1K files too
 
 
 @dataclass
@@ -436,18 +437,21 @@ def _finish(plan, ap):
         plan.by_res[res] = plan.by_res.get(res, 0) + b
 
 
-def plan_download(entries, chosen, lib_dir, layout=None):
+def plan_download(entries, chosen, lib_dir, layout=None, cancel=None):
     """The download plan for entries at the chosen resolutions.
 
     Per asset: built assets get only the files of their resolved keys that are not already there. Unfetched,
     locked, unreadable and changed assets also get their base (1K) files, as Fetch's build would; files already on
     disk with the right size are not counted. Only what would really be fetched is counted (a resumable .part counts
     for what remains). Assets without a file list are marked unknown and left out of the totals. The caller decides
-    which assets are in (the selection, including rows hidden by filters).
+    which assets are in (the selection, including rows hidden by filters). cancel() is checked before each asset (it
+    scans a folder each): when it turns true the plan so far comes back and the caller drops it.
     """
     lib_dir = Path(lib_dir)
     plan = Plan()
     for e in entries:
+        if cancel is not None and cancel():
+            break
         existing = find_asset_dir(lib_dir, e.slug, e.type)
         folder = existing or asset_dir(lib_dir, e.slug, e.type, layout)
         state = asset_state(existing, e.files_hash)
@@ -479,11 +483,17 @@ def plan_download(entries, chosen, lib_dir, layout=None):
     return plan
 
 
-def protected_rels(e):
+def protected_rels(e, deleting=None):
     """Paths that no delete may touch: the asset's 1K files and .blend, info.json and the thumbnail. Compared
-    case-insensitively, since libraries also live on case-insensitive file systems."""
+    case-insensitively, since libraries also live on case-insensitive file systems. deleting is the res keys being
+    deleted (plan_delete's resolved keys): a file that the list also names under any other resolution belongs to that
+    one too and stays. Without it only the always-kept files are protected."""
     rels = {"info.json", "thumbnail.webp", f"{e.slug}.blend"}
     rels.update(s.rel for s in (e.res_files or {}).get(BASE_RES, []))
+    if deleting is not None:
+        for key, specs in (e.res_files or {}).items():
+            if key not in deleting:
+                rels.update(s.rel for s in specs)
     return {r.lower() for r in rels}
 
 
@@ -506,7 +516,7 @@ def plan_delete(entries, chosen, lib_dir):
             continue
         resolved = resolve_resolutions(e.res_files.keys(), chosen, cap=False)
         ap.keys, ap.max_key = resolved.keys, resolved.max_key
-        protected = protected_rels(e)
+        protected = protected_rels(e, resolved.keys)
         specs = []
         for k in resolved.keys:
             for s in e.res_files[k]:

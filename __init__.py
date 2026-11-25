@@ -29,7 +29,7 @@ from . import addon_updater_ops  # noqa: E402
 from . import props  # noqa: E402
 from .ui import prefs_bulk_delete  # noqa: E402
 from .operators import bulk_download  # noqa: E402
-from .utils import download_stream  # noqa: E402
+from .utils import download_stream, live_jobs, progress  # noqa: E402
 
 import bpy
 import threading
@@ -187,6 +187,7 @@ def register():
     bpy.types.STATUSBAR_HT_header.prepend(ui.statusbar.ui)
 
     bpy.types.WindowManager.pha_props = bpy.props.PointerProperty(type=PHAProperties)
+    progress.reset_all()  # the values of a job that was running when the add-on was disabled survive in the window manager
     bpy.app.handlers.load_post.append(hand_check_new_assets)
     bpy.app.handlers.save_post.append(hand_check_new_assets)
     bpy.app.handlers.load_post.append(hand_check_news)
@@ -194,7 +195,12 @@ def register():
 
 
 def unregister():
+    # Blender frees a running modal operator when its class is unregistered, without calling its cancel(): so the jobs are
+    # cancelled and their window timers removed here, and the progress state (which greys out Fetch and Bulk Download while
+    # it is set) is cleared while the properties still exist
+    live_jobs.shutdown()
     download_stream.cancel_all()
+    progress.reset_all()
     addon_updater_ops.unregister()
     icons.previews_unregister()
 

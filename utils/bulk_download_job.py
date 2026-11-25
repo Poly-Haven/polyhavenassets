@@ -13,8 +13,9 @@ What it does for the selected assets, in the order given:
   build    for those assets, make_blend.py in a background Blender (BULK_BUILD_PROCESSES at a time) marks the asset, and
            info.json is written last, so an asset that was cut off never looks built
 
-One failing asset is recorded and the rest go on. A full disk stops everything with one message. Cancel (the shared event of
-utils/download_stream.py) stops within ~0.3 s: nothing new starts, running streams stop and keep their .part files, a
+One failing asset is recorded and the rest go on. A full disk stops everything with one message, and so does a network that
+is gone (NETWORK_DOWN_AFTER files or file lists in a row with no answer at all; the job stays resumable). Cancel (the job's own event
+utils/download_stream.py, one for each job: BulkDownloadJob.stop()) stops within ~0.3 s: nothing new starts, running streams stop and keep their .part files, a
 running build is killed (its asset has no info.json, so the next run builds it again).
 
 The owner polls progress() and result from its timer; everything here may run on any thread.
@@ -32,7 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic
 
-from . import bulk_plan, download_stream
+from . import bulk_plan, download_stream, live_jobs
 from .asset_paths import library_layout
 from .bulk_plan import BASE_RES, Guard, base_files, files_for_res, plan_download
 
@@ -55,6 +56,7 @@ class JobResult:
     failed: dict = field(default_factory=dict)  # slug -> first error message
     cancelled: bool = False
     disk_full: str = ""  # the message, when the disk filled up
+    network_down: str = ""  # the message, when several files in a row could not reach the server (the job is resumable)
     skipped_unknown: int = 0  # selected assets without a file list, not downloaded
     unsafe: int = 0  # file names refused as unsafe
     total_bytes: int = 0  # what the plan said had to be fetched
@@ -63,7 +65,7 @@ class JobResult:
 
     @property
     def ok(self):
-        return not (self.cancelled or self.disk_full or self.failed or self.error)
+        return not (self.cancelled or self.disk_full or self.network_down or self.failed or self.error)
 
 
 def _parallel(items, fn, workers, cancel, on_result):
@@ -207,7 +209,10 @@ class BulkDownloadJob:
         self.binary = binary
         self.session = session
         self.api_base = api_base
-        self.cancel = cancel or download_stream.default_cancel
+        self.event = threading.Event()  # this job's own cancel flag: stop() sets it, nothing ever clears it
+        user_cancel = cancel
+        self.cancel = (lambda: self.event.is_set() or user_cancel()) if user_cancel else self.event.is_set
+        self.net = download_stream.NetWatch()
         self.threads = threads or download_stream.BULK_DOWNLOAD_THREADS
         self.builds = builds
         self.wave = wave
@@ -227,9 +232,13 @@ class BulkDownloadJob:
     # -- Owner API --------------------------------------------------------------------------------------------
 
     def start(self):
-        self.thread = threading.Thread(target=self._run, name="pha_bulk_download", daemon=True)
-        self.thread.start()
+        self.live = live_jobs.spawn("pha_bulk_download", self.event, self._run)
+        self.thread = self.live.thread
         return self
+
+    def stop(self):
+        """Cancel this job (and only this job). Safe from any thread."""
+        self.event.set()
 
     def alive(self):
         return self.thread is not None and self.thread.is_alive()
@@ -260,13 +269,15 @@ class BulkDownloadJob:
         r = self.result
         layout = library_layout(self.lib_dir)
         self._text = "Checking files on disk"
-        self.plan = plan_download(self.entries, self.chosen, self.lib_dir, layout)
+        self.plan = plan_download(self.entries, self.chosen, self.lib_dir, layout, cancel=self.cancel)
+        if self._stopped():
+            return
         r.total_bytes = self.plan.bytes
         r.skipped_unknown = self.plan.unknown_count
         r.unsafe = self.plan.unsafe_count
         work = [ap for ap in self.plan.assets if not ap.unknown and (ap.files or ap.needs_build)]
         for i in range(0, len(work), self.wave):
-            if self._stopped() or r.disk_full:
+            if self._stopped() or r.disk_full or r.network_down:
                 return
             self._wave(work[i : i + self.wave])
 
@@ -294,6 +305,7 @@ class BulkDownloadJob:
                 pass
         url = f"{self.api_base}/files/{slug}"
         message = ""
+        no_answer = False
         for _attempt in range(2):
             if self.cancel():
                 return None, "cancelled"
@@ -301,7 +313,10 @@ class BulkDownloadJob:
                 res = self.session.get(url, timeout=LIST_TIMEOUT)
             except Exception as e:  # noqa: BLE001
                 message = f"[{type(e).__name__}] Error retrieving {url}"
+                no_answer = True
                 continue
+            no_answer = False
+            self.net.ok()
             if res.status_code >= 500:
                 message = f"Error retrieving file list for {slug}, status code: {res.status_code}"
                 continue
@@ -314,6 +329,8 @@ class BulkDownloadJob:
             if not isinstance(files, dict) or not bulk_plan.res_keys(files, ap.type):
                 return None, f"File list for {slug} has no usable files"
             return files, None
+        if no_answer:
+            self.net.fail()
         return None, message
 
     def _jobs_for(self, ap, files):
@@ -337,6 +354,7 @@ class BulkDownloadJob:
             key = (slug, spec.rel)
             job = download_stream.FileJob(spec.url, dest, md5=spec.md5 or None, size=spec.size or None, key=key)
             part = download_stream.part_path(dest)
+            download_stream.drop_link(part)  # a link where the .part should be is removed, never followed
             try:
                 offset = part.stat().st_size if spec.size and part.stat().st_size < spec.size else 0
             except OSError:
@@ -394,6 +412,9 @@ class BulkDownloadJob:
         if not _parallel(wave, self._file_list, LIST_WORKERS, self.cancel, got):
             self._stopped()
             return
+        if self.net.down:  # the file lists did not arrive because the server cannot be reached, not because of the assets
+            r.network_down = download_stream.NETWORK_DOWN_MESSAGE
+            return
         jobs, base_keys, owner = [], set(), {}
         for ap in wave:
             slug = ap.slug
@@ -412,7 +433,7 @@ class BulkDownloadJob:
         if jobs:
             results = download_stream.download_many(
                 jobs, threads=self.threads, cancel=self.cancel, on_file_progress=self._on_progress,
-                on_file_done=self._on_done, session=self.session, **self.stream_kwargs,
+                on_file_done=self._on_done, session=self.session, net=self.net, **self.stream_kwargs,
             )
         with self._lock:
             self._label = ""
@@ -425,14 +446,16 @@ class BulkDownloadJob:
             for _key, res in mine:
                 if res.status == download_stream.DISK_FULL:
                     r.disk_full = r.disk_full or res.message
-                elif res.status == download_stream.FAILED:
-                    self._fail(slug, res.message)
+                elif res.status == download_stream.NETWORK_DOWN:
+                    r.network_down = r.network_down or res.message
+                elif res.status == download_stream.FAILED and not (res.network and self.net.down):
+                    self._fail(slug, res.message)  # (a file that only failed to connect before the batch gave up is not the asset's fault)
             if ap.needs_build:
                 if all(v.success for k, v in mine if k in base_keys):
                     build.append(ap)  # resolution files that failed are already recorded; the base is still worth building
             elif all(v.success for _k, v in mine):
                 finished.append(ap)
-        if r.disk_full or self._stopped():
+        if r.disk_full or r.network_down or self._stopped():
             return
         built = set()
 

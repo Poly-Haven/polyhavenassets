@@ -2,14 +2,14 @@ r"""Bulk Download in a real Blender window (WP6): the Fetch menu row, the dialog
 bar, the background job (responsiveness, progress, cancel, resume), quitting and disabling the add-on mid-job.
 Not part of the headless run (tests/run.py globs test_*.py). Run it with plain Python, which starts a real Blender per build:
 
-    python tests/gui_bulk_download.py [scenario|quit|disable]      # default: scenario
+    python tests/gui_bulk_download.py [scenario|quit|disable|newfile]      # default: scenario
 
 or inside Blender (do not touch the mouse meanwhile; it quits by itself):
 
     blender --factory-startup --enable-event-simulate --window-geometry 100 100 1500 900 --python tests/gui_bulk_download.py
 
 Env: PHA_GUI_SHOTS (screenshot folder, default C:\Poly Haven\info\addon_v1.2.4\screenshots), PHA_GUI_TAG (default the
-Blender version, e.g. 4.5), PHA_GUI_MODE (scenario | quit | disable; set by the parent).
+Blender version, e.g. 4.5), PHA_GUI_MODE (scenario | quit | disable | newfile; set by the parent).
 
 Phase A uses the full-size synthetic library of tests (real asset list and file lists of all 2,393 assets, served by a local
 stand-in; env PHA_TEST_SIZES, default E:\pha_tests\sizes_bench\lib) for the dialog, its refusals and the banners.
@@ -51,7 +51,7 @@ def strays():
     return [int(x) for x in out.split()]
 
 
-TIMEOUTS = {"scenario": 600, "quit": 150, "disable": 240}  # seconds: the hard limit for one Blender, then it is killed
+TIMEOUTS = {"scenario": 600, "quit": 150, "disable": 240, "newfile": 240}  # seconds: the hard limit for one Blender, then it is killed
 
 
 def parent(mode):
@@ -489,6 +489,7 @@ def phase_a():
                                          finished_at=now - 12 * 86400)),
     ):
         bj.save(lib, job)
+        state().library = ""  # a Blender session that has not opened this dialog yet: the job file applies once, then the state is kept
         n_before = len(opened)
         start_prepare()
         yield from wait_dialog(n_before + 1)
@@ -507,6 +508,18 @@ def phase_a():
             shot("banner_start_over")
         close_dialog()
         yield 1.0
+    # Reopening keeps what the user chose (spec 5.1: the in-memory state survives until Blender restarts): the job file above is
+    # not applied again, a changed resolution and selection stay, and only the sizes and on-disk columns are refreshed
+    bs.apply_settings(state(), resolutions={"8K"}, type_filter="MODELS", search="chair")
+    bs.set_selected(state(), textures[:3])
+    n_before = len(opened)
+    start_prepare()
+    yield from wait_dialog(n_before + 1)
+    check(state().resolutions == {"8K"} and state().type_filter == "MODELS" and state().search == "chair",
+          "reopening the dialog keeps the resolutions and filters", f"{state().resolutions} {state().type_filter} {state().search!r}")
+    check(bs.selected_slugs(state()) == textures[:3], "and the selection", str(len(bs.selected_slugs(state()))))
+    close_dialog()
+    yield 1.0
     server.close()
     area.ui_type = "VIEW_3D"
     yield 0.5
@@ -724,6 +737,66 @@ def scenario_disable():
     bpy.app.timers.register(beat, first_interval=0.1)
     yield 1.0
     log(f"INFO timers after disable: {len(ticked)} beats")  # Blender surviving is proved by this script reaching its end and exiting with code 0
+    # Blender freed the running modal without calling its cancel(): the add-on itself has to have cleaned up
+    lj = fixtures.addon_module("utils.live_jobs")
+    check(not lj._timers and not lj.busy(), "no window timer and no live job is left", f"{lj._timers} {lj.names()}")
+    addon_utils.enable(fixtures.PACKAGE, default_set=True)
+    yield 0.5
+    check(props().progress_total == 0 and props().progress_percent == 0, "after enabling again progress_total is 0", props().progress_total)
+    with window_override():
+        polls = (
+            bpy.ops.pha.pull_from_polyhaven.poll(),
+            bpy.ops.pha.bulk_download_prepare.poll(),
+            bpy.ops.pha.bulk_download.poll(),
+            bpy.ops.pha.bulk_delete_scan.poll(),
+        )
+    check(all(polls), "Fetch, Bulk Download (prepare and dialog) and Scan are usable again", str(polls))
+    remote.close()
+    yield 0.5
+
+
+def window_override():
+    win = window()
+    area = max(win.screen.areas, key=lambda a: a.width * a.height)
+    return bpy.context.temp_override(window=win, screen=win.screen, area=area, region=next(r for r in area.regions if r.type == "WINDOW"))
+
+
+def scenario_newfile():
+    """File > New (or Open) mid-job: Blender calls the modal's cancel(). The job stops, the job file says interrupted with what
+    was left, the console says why, and everything is usable again."""
+    import logging
+
+    remote, lib = phase_b_setup(slow=0, big=None)
+    marker = slow_build()
+    caught = []
+
+    class Catch(logging.Handler):
+        def emit(self, record):
+            caught.append(record.getMessage())
+
+    handler = Catch(level=logging.WARNING)
+    logging.getLogger(fixtures.PACKAGE).addHandler(handler)
+    yield from job_in_progress(remote, lib, marker)
+    check(props().progress_total > 0 and marker.exists(), "a build is running before the file is replaced")
+    bj = fixtures.addon_module("utils.bulk_job")
+    before = bj.load(lib)
+    check(before and before["state"] == bj.RUNNING, "the job file says running", before and before["state"])
+    bpy.ops.wm.read_homefile(app_template="")
+    yield 1.5
+    after = bj.load(lib)
+    check(after is not None and after["state"] == bj.INTERRUPTED, "after File > New the job file says interrupted", after and after["state"])
+    check(after is not None and after["selected"] == before["selected"] and "remaining_bytes" in after, "with the same selection and what was left (the bytes were all in: only the build was pending)", str(after))
+    check(any("bulk download was stopped" in m for m in caught), "the console says the download was stopped", str(caught))
+    report_failed = [m for m in caught if "report from cancel() was not possible" in m]
+    log(f"INFO self.report() from cancel(): {'NOT usable: ' + report_failed[0] if report_failed else 'did not raise'}")
+    check(not slow_children(), "the background Blender was killed", slow_children())
+    check(props().progress_total == 0, "progress_total is back to 0", props().progress_total)
+    lj = fixtures.addon_module("utils.live_jobs")
+    check(not lj._timers and not lj.busy(), "no window timer and no live job is left", f"{lj._timers} {lj.names()}")
+    with window_override():
+        polls = (bpy.ops.pha.pull_from_polyhaven.poll(), bpy.ops.pha.bulk_download_prepare.poll(), bpy.ops.pha.bulk_delete_scan.poll())
+    check(all(polls), "Fetch, Bulk Download and Scan are usable again", str(polls))
+    logging.getLogger(fixtures.PACKAGE).removeHandler(handler)
     remote.close()
     yield 0.5
 
@@ -745,6 +818,8 @@ def scenario():
         yield from scenario_quit()
     elif MODE == "disable":
         yield from scenario_disable()
+    elif MODE == "newfile":
+        yield from scenario_newfile()
     else:
         yield from phase_a()
         if os.environ.get("PHA_GUI_STOP") != "menu":
@@ -777,4 +852,4 @@ def driver():
 
 
 setup()
-bpy.app.timers.register(driver, first_interval=2.0)
+bpy.app.timers.register(driver, first_interval=2.0, persistent=True)  # persistent: the newfile round loads another file

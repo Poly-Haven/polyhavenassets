@@ -149,6 +149,8 @@ class BulkData:
                 total = sum(disk[r].present_bytes for r in resolved.keys if r in disk)
             elif self.built[i]:
                 total = sum(disk[r].missing_bytes if r in disk else self.total(i, r) for r in resolved.keys)
+                if self.entries[i].needs_build and "1k" in disk:
+                    total += disk["1k"].missing_bytes  # a changed or locked asset is rebuilt first: the job fetches its 1K files too
             else:
                 # Not fetched: Fetch's build comes first and brings the 1K files
                 total = self.total(i, "1k") + sum(self.total(i, r) for r in resolved.keys)
@@ -373,6 +375,9 @@ class PHABulkState(bpy.types.PropertyGroup):
     res_highest: bpy.props.BoolProperty(  # noqa: F821
         name="Highest", description="The highest resolution each asset has", default=False, update=_on_res_toggle
     )
+    # The library folder the list was scanned in (Bulk Delete) or opened for (Bulk Download): a reopened dialog knows its state
+    # is still for that library, and a delete acts on the scanned folder, never on the preference as it is now
+    library: bpy.props.StringProperty(default="", options={"HIDDEN"})  # noqa: F821
     resolutions: bpy.props.EnumProperty(  # noqa: F821
         name="Resolution",
         description="The chosen resolutions as a set. At least one stays chosen",

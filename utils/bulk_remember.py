@@ -35,12 +35,30 @@ def settings_of(job):
     )
 
 
-def begin(state, assets, result, job, now=None):
+def begin(state, assets, result, job, now=None, library=None):
     """Fill the state from a prepare result and apply the remembered job, or the defaults when there is none.
 
     The selection is the job's slugs that still exist (the rest are dropped silently), plus, when the job says so,
-    the assets that match its filters and appeared since. Sets ephemeral.bulk_banner. Returns (kind, text) of the banner or None."""
+    the assets that match its filters and appeared since. Sets ephemeral.bulk_banner. Returns (kind, text) of the banner or None.
+
+    The job file is applied once per library per Blender session (spec 5.1: in-memory state survives until Blender restarts).
+    When the state already holds this library's list, opening the dialog again keeps what the user chose (selection, filters,
+    sort, resolutions, "include new") and only refreshes the sizes and the on-disk columns; the banner is worked out again from
+    the job file and the kept selection. `library` names the library (None: always apply the job, as before)."""
     now = now if now is not None else time.time()
+    keep = library is not None and state.library == library and bulk_state.get_data(state) is not None
+    if keep:
+        selected = [s for s in bulk_state.selected_slugs(state) if s in assets]
+        bulk_state.fill(state, assets, result.entries, result.disk, mode="DOWNLOAD", selected=selected)
+        banner = None
+        if job:
+            new = bulk_job.new_since(job, assets)
+            updated = bulk_job.updated_since(job, assets)
+            banner = bulk_job.banner(job, now, bulk_state.summary(state).bytes, len(new), len(updated))
+        ephemeral.bulk_banner = {"kind": banner[0], "text": banner[1]} if banner else None
+        return banner
+    if library is not None:
+        state.library = library
     bulk_state.apply_settings(state, **(settings_of(job) if job else DEFAULT_SETTINGS))
     selected, new, updated = [], [], []
     if job:

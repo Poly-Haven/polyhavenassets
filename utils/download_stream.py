@@ -11,13 +11,13 @@ import errno
 import logging
 import os
 import queue
+import stat
 import threading
 from hashlib import md5 as _md5
 from pathlib import Path
 from time import monotonic, sleep
 
-from . import http_pool
-from .filehash import filehash
+from . import http_pool, live_jobs
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,10 @@ SKIPPED = "skipped"  # the final file was already there and matched
 CANCELLED = "cancelled"
 FAILED = "failed"
 DISK_FULL = "disk_full"  # out of space: the whole batch stops, no further requests are made
+NETWORK_DOWN = "network_down"  # several files in a row could not reach the server at all: the batch stops
+
+NETWORK_DOWN_AFTER = 5  # consecutive connection-level failures (across files, no success between) that stop a batch
+NETWORK_DOWN_MESSAGE = "Could not reach the server. Run Bulk Download again to continue."
 
 _CANCEL_POLL = 0.1
 
@@ -41,12 +45,14 @@ class Cancelled(Exception):
 
 
 class Result:
-    """Outcome of one file. status is OK, SKIPPED, CANCELLED or FAILED; message explains a failure."""
+    """Outcome of one file. status is OK, SKIPPED, CANCELLED, FAILED, DISK_FULL or NETWORK_DOWN; message explains a failure.
+    network is true for a FAILED file whose every attempt failed at the connection level (no answer from the server at
+    all, as opposed to a 404 or a wrong md5, which prove the network works)."""
 
-    __slots__ = ("status", "message", "bytes", "dest")
+    __slots__ = ("status", "message", "bytes", "dest", "network")
 
-    def __init__(self, status, message="", nbytes=0, dest=None):
-        self.status, self.message, self.bytes, self.dest = status, message, nbytes, dest
+    def __init__(self, status, message="", nbytes=0, dest=None, network=False):
+        self.status, self.message, self.bytes, self.dest, self.network = status, message, nbytes, dest, network
 
     @property
     def success(self):
@@ -76,23 +82,26 @@ def cdn_fallback_url(url):
 
 
 # Worker threads must never touch bpy (reading bpy.context from a thread crashes Blender while it quits). They only
-# look at this Event. The main thread sets it: pump_cancel() from the operator's timer copies the add-on's cancel
-# property into it, and cancel_all() (called by unregister and at interpreter exit) sets it unconditionally.
+# look at Events. Every bulk job owns its own Event (utils/live_jobs.py) and nothing clears it; this module's shared Event
+# is only for the callers that pass no cancel at all (Fetch-style code and the tests). cancel_all() (called by unregister
+# and at interpreter exit) sets the shared one and every live job's.
 _cancel_event = threading.Event()
 
 
 def cancel_all():
-    """Stop every running and queued download. Safe from any thread; call it from the add-on's unregister()."""
+    """Stop every running and queued download, jobs included. Safe from any thread; call it from the add-on's unregister()."""
     _cancel_event.set()
+    live_jobs.cancel_events()
 
 
 def reset_cancel():
-    """Clear the cancel flag before a new job (download_many does it itself when it uses the default cancel)."""
+    """Clear the shared cancel flag for a caller that uses it (download_many with no cancel does it itself). Never touches
+    a job's own Event."""
     _cancel_event.clear()
 
 
 def pump_cancel():
-    """MAIN THREAD ONLY (call it from the operator's modal timer): copy pha_props.progress_cancel into the event.
+    """MAIN THREAD ONLY (call it from the operator's modal timer): copy pha_props.progress_cancel into the shared event.
     Returns True when cancel is requested. If the property group is gone (add-on disabled) it cancels everything."""
     try:
         import bpy
@@ -104,9 +113,42 @@ def pump_cancel():
     return _cancel_event.is_set()
 
 
+def user_cancel_requested():
+    """MAIN THREAD ONLY: has the status bar's X been pressed? (A bulk operator then sets its own job's Event.) If the
+    property group is gone (add-on disabled) everything is cancelled and this is True."""
+    try:
+        import bpy
+
+        return bool(bpy.context.window_manager.pha_props.progress_cancel)
+    except Exception:
+        cancel_all()
+        return True
+
+
 def default_cancel():
     """The shared cancel flag. Touches no Blender data, so it is safe on any thread."""
     return _cancel_event.is_set()
+
+
+class NetWatch:
+    """Counts connection-level failures in a row across files (and file lists). `down` turns true after `limit` of them
+    with no success in between, and stays true: the batch is over. Thread-safe."""
+
+    def __init__(self, limit=NETWORK_DOWN_AFTER):
+        self.limit = limit
+        self._streak = 0
+        self._lock = threading.Lock()
+        self.down = False
+
+    def ok(self):
+        with self._lock:
+            self._streak = 0
+
+    def fail(self):
+        with self._lock:
+            self._streak += 1
+            if self._streak >= self.limit:
+                self.down = True
 
 
 atexit.register(cancel_all)  # a quitting Blender must not wait for queued files
@@ -176,6 +218,10 @@ class _Retry(Exception):
     """An attempt failed in a way worth retrying (network error, 5xx, short body)."""
 
 
+class _NetError(_Retry):
+    """No answer at all (connection refused or reset, DNS, timeout), or the connection died mid-body."""
+
+
 class _Mismatch(_Retry):
     """The md5 of a complete download was wrong. Retried once at most."""
 
@@ -192,6 +238,21 @@ def _disk_full(e):
     return isinstance(e, OSError) and (e.errno == errno.ENOSPC or getattr(e, "winerror", None) in (39, 112))
 
 
+def drop_link(path):
+    """A symlink or junction where a .part should be is removed, never followed: writing through it would write somewhere
+    else (and an os.replace of it would move the link). A plain file or nothing is left alone."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return
+    is_link = stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)  # 0x400: reparse point
+    if is_link:
+        try:
+            os.rmdir(path) if stat.S_ISDIR(st.st_mode) else os.unlink(path)
+        except OSError:
+            os.unlink(path)
+
+
 def _hash_file(path, hasher, chunk_size, cancel):
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(chunk_size), b""):
@@ -202,6 +263,7 @@ def _hash_file(path, hasher, chunk_size, cancel):
 
 def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, timeout, chunk_size):
     """One try. Returns the final size on success; raises Cancelled or _Retry."""
+    drop_link(part)
     have = part.stat().st_size if part.exists() else 0
     if expected_size is not None and have > expected_size:
         part.unlink()  # longer than the file can be, so not a prefix of it
@@ -225,7 +287,7 @@ def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, 
             reader = _Reader(session, url, headers, timeout, chunk_size)
             kind, response = reader.next(cancel)
             if kind == "error":
-                raise _Retry(f"{type(response).__name__} requesting the file") from response
+                raise _NetError(f"{type(response).__name__} requesting the file") from response
 
             status = response.status_code
             mode = "wb"
@@ -263,7 +325,7 @@ def _attempt(session, url, part, expected_md5, expected_size, cancel, progress, 
                     if kind == "end":
                         break
                     if kind == "error":
-                        raise _Retry(f"{type(chunk).__name__} while reading the file") from chunk
+                        raise _NetError(f"{type(chunk).__name__} while reading the file") from chunk
                     if cancel():
                         raise Cancelled()
                     if not chunk:
@@ -317,12 +379,18 @@ def download_stream(
     part = part_path(dest)
 
     try:
+        if cancel():
+            return Result(CANCELLED, f"Cancelled {dest.name}", dest=dest)
         if dest.exists():
+            have = dest.stat().st_size
             if md5:
-                if filehash(dest).lower() == md5.lower():
-                    log.info(f"Skipping {dest.name}, already downloaded")
-                    return Result(SKIPPED, nbytes=dest.stat().st_size, dest=dest)
-            elif size is not None and dest.stat().st_size == size:
+                if size is None or have == size:  # a file of another size cannot match its md5: no need to read it
+                    hasher = _md5()
+                    _hash_file(dest, hasher, chunk_size, cancel)
+                    if hasher.hexdigest().lower() == md5.lower():
+                        log.info(f"Skipping {dest.name}, already downloaded")
+                        return Result(SKIPPED, nbytes=have, dest=dest)
+            elif size is not None and have == size:
                 return Result(SKIPPED, nbytes=size, dest=dest)
         if cancel():
             return Result(CANCELLED, f"Cancelled {dest.name}", dest=dest)
@@ -331,6 +399,7 @@ def download_stream(
         session = session or http_pool.get_session()
         last = ""
         mismatches = 0
+        only_net = True  # every failed attempt so far was a connection-level one
         for u in (url, *fallback_urls):
             for attempt in range(retries + 1):
                 try:
@@ -344,6 +413,7 @@ def download_stream(
                     return Result(CANCELLED, f"Cancelled {dest.name} mid-download", dest=dest)
                 except _Mismatch as e:
                     last = str(e)
+                    only_net = False
                     mismatches += 1
                     if mismatches >= 2:  # bad metadata or a bad mirror: more full downloads will not help
                         msg = f"Error downloading {dest.name}: {last}, twice. The file on the server does not match its listed md5."
@@ -351,12 +421,16 @@ def download_stream(
                         return Result(FAILED, msg, dest=dest)
                 except _GiveUp as e:
                     last = str(e)
+                    only_net = False
                     break
+                except _NetError as e:
+                    last = str(e)
                 except _Retry as e:
                     last = str(e)
+                    only_net = False
         msg = f"Error downloading {dest.name}: {last}"
         log.error(msg)
-        return Result(FAILED, msg, dest=dest)
+        return Result(FAILED, msg, dest=dest, network=only_net)
     except Exception as e:  # disk full, permission denied, a vanished folder...
         if cancel():
             return Result(CANCELLED, f"Cancelled {dest.name}", dest=dest)
@@ -369,11 +443,17 @@ def download_stream(
         return Result(FAILED, msg, dest=dest)
 
 
-def download_many(jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_progress=None, on_file_done=None, session=None, **kwargs):
+def download_many(
+    jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_progress=None, on_file_done=None, session=None, net=None, **kwargs
+):
     """Download FileJobs on `threads` daemon streams. Returns {job.key: Result} for every job.
 
     One failing file does not stop the others, except a full disk (DISK_FULL), which stops the batch: the files
-    not yet done come back DISK_FULL with the same message and make no requests. After cancel, jobs not yet started
+    not yet done come back DISK_FULL with the same message and make no requests. The same goes for a network that is
+    gone: when `net` (a NetWatch, one is made if not given; a job passes its own to count across batches) has seen
+    NETWORK_DOWN_AFTER connection-level failures in a row with no success between, the files not yet done come back
+    NETWORK_DOWN and make no requests. A file that failed with an HTTP answer (404, wrong md5) counts as a sign of
+    life, not as a failure. After cancel, jobs not yet started
     come back CANCELLED and running ones stop within ~0.1 s, leaving their `.part`. Workers are daemon threads fed
     from a plain queue and are never joined, so quitting Blender mid-job does not wait for them.
     on_file_progress(job, bytes_done, total) and on_file_done(job, result) are called from the worker threads.
@@ -386,6 +466,7 @@ def download_many(jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_prog
         reset_cancel()
         cancel = default_cancel
     session = session or http_pool.get_session()
+    net = net or NetWatch()
     jobs = list(jobs)
     todo = queue.Queue()
     for job in jobs:
@@ -393,17 +474,22 @@ def download_many(jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_prog
     done = queue.Queue()
     full = {}  # filled with the message once the disk is full
 
+    def stopped():
+        return cancel() or net.down
+
     def run(job):
         if full:
             return Result(DISK_FULL, full["msg"], dest=job.dest)
         if cancel():
             return Result(CANCELLED, f"Cancelled {job.dest.name}", dest=job.dest)
+        if net.down:
+            return Result(NETWORK_DOWN, NETWORK_DOWN_MESSAGE, dest=job.dest)
         res = download_stream(
             job.url,
             job.dest,
             md5=job.md5,
             size=job.size,
-            cancel=cancel,
+            cancel=stopped,
             session=session,
             fallback_urls=job.fallback_urls,
             progress=(lambda d, total, j=job: on_file_progress(j, d, total)) if on_file_progress else None,
@@ -411,6 +497,14 @@ def download_many(jobs, threads=BULK_DOWNLOAD_THREADS, cancel=None, on_file_prog
         )
         if res.status == DISK_FULL:
             full.setdefault("msg", res.message)
+        elif res.status == FAILED and res.network:
+            net.fail()
+        elif res.status == OK or res.status == FAILED:
+            net.ok()  # the server answered (or the file arrived): the network is there
+        if res.status == CANCELLED and net.down and not cancel():
+            return Result(NETWORK_DOWN, NETWORK_DOWN_MESSAGE, dest=job.dest)  # stopped because the batch is over
+        if res.status == FAILED and res.network and net.down:
+            return Result(NETWORK_DOWN, NETWORK_DOWN_MESSAGE, dest=job.dest)
         return res
 
     def worker():

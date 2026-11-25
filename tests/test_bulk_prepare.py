@@ -446,6 +446,7 @@ def test_server_errors_leave_unknown():
     slugs = pick()
     root = lib("errors")
     bad = {slugs[0]: "404", slugs[1]: "500", slugs[5]: "garbage", slugs[9]: "empty"}
+    bp.RETRY_DELAY = 0  # (the pause between tries has its own test)
     with Server() as srv:
         BEHAVE.update(bad)
         res = bp.run_prepare(root, assets_for(slugs), api_base=srv.url)
@@ -454,7 +455,7 @@ def test_server_errors_leave_unknown():
         check(set(res.errors) == set(bad) and all(res.errors.values()), "each has an error message", str(res.errors))
         good = [e for e in res.entries if e.slug not in bad]
         check(len(good) == len(slugs) - len(bad) and all(e.res_files for e in good), "the rest have sizes")
-        check(LOG.count(slugs[1]) == 2 and LOG.count(slugs[0]) == 1, "a 500 is retried once, a 404 is not", str(LOG))
+        check(LOG.count(slugs[1]) == bp.FETCH_TRIES and LOG.count(slugs[0]) == 1, "a 500 is retried, a 404 is not", str(LOG))
         check(set(sc.load(root)) == set(slugs) - set(bad), "failures are not cached")
         # The planner treats unknown entries as unknown
         p = plan.plan_download(res.entries, ["4K"], root)
