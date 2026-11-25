@@ -27,7 +27,7 @@ TAG = os.environ.get("PHA_GUI_TAG", "{}.{}".format(*bpy.app.version[:2]))
 SHOTS = Path(os.environ.get("PHA_GUI_SHOTS", r"C:\Poly Haven\info\addon_v1.2.4\screenshots"))
 LIB = lib.WORK / "gui_lib"
 LOG = lib.WORK / f"gui_bulk_delete_{TAG}.log"
-OK_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_OK", "177,492").split(","))  # the dialog's Delete button, from its screenshot at 900x1100
+OK_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_OK", "177,511").split(","))  # the dialog's Delete button, from its screenshot at 900x1100
 HEADER_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_HEADER", "242,388").split(","))  # the panel header, screenshot px at 900x1100
 
 lines = []

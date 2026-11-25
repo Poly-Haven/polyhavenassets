@@ -18,7 +18,7 @@ from . import UL_bulk_assets, bulk_common
 
 PANEL_ID = "pha_bulk_delete"
 HELP = "Free disk space by deleting downloaded resolutions you no longer need. 1K files are always kept."
-RES_TOGGLES = (("res_2k", "2K"), ("res_4k", "4K"), ("res_8k", "8K"), ("res_16k", "16K"), ("res_highest", "Highest"))
+RES_TOGGLES = (("del_2k", "2K"), ("del_4k", "4K"), ("del_8k", "8K"), ("del_16k", "16K"), ("del_above_16k", "Above 16K"))
 
 
 def age_text(stamp):
@@ -54,8 +54,11 @@ def draw_bulk_delete(layout, context):
     right.operator("pha.bulk_delete_scan", text="Rescan" if scanned else "Scan Library", icon="FILE_REFRESH")
     right.label(text=age_text(state.scanned_at) if scanned else "Not scanned yet")
 
+    changed = scanned and ops.library_changed(state, lib_dir)
+    if changed:
+        box.label(text=ops.LIBRARY_CHANGED, icon="ERROR")  # only the Scan button stays usable
     body_col = box.column()
-    body_col.enabled = scanned  # before a scan the rest is drawn disabled, with an empty list
+    body_col.enabled = scanned and not changed  # before a scan (or after the library changed) the rest is drawn disabled
 
     split = body_col.split(factor=0.14)
     split.label(text="Delete")
@@ -69,6 +72,8 @@ def draw_bulk_delete(layout, context):
     right.row().prop(state, "type_filter", expand=True)
     right.prop(state, "catalog_filter", text="")
 
+    if scanned and not changed and not state.delete_resolutions:
+        body_col.label(text="Choose the resolutions to delete")
     split = body_col.split(factor=0.14)
     split.label(text="Search")
     right = split.split(factor=0.5)
@@ -88,7 +93,10 @@ def draw_bulk_delete(layout, context):
     split.label(text=s.counts_text())
     right = split.row()
     right.alignment = "RIGHT"
-    right.label(text=f"frees {s.bytes and ops.format_bytes(s.bytes) or '0 B'}" + (f" (+{s.unknown:,} unknown)" if s.unknown else ""))
+    right.label(
+        text=f"{s.files:,} file{'' if s.files == 1 else 's'} · frees {s.bytes and ops.format_bytes(s.bytes) or '0 B'}"
+        + (f" (+{s.unknown:,} unknown)" if s.unknown else "")
+    )
     if scanned and ops.scan_info["unknown"]:
         body_col.label(text=f"{ops.scan_info['unknown']:,} assets cannot be deleted from: their file sizes are unknown. Fetch them to refresh.")
     if ops.last_report:
@@ -96,7 +104,7 @@ def draw_bulk_delete(layout, context):
 
     row = box.row()
     row.alert = True
-    row.enabled = scanned and s.bytes > 0
+    row.enabled = scanned and not changed and bool(state.delete_resolutions) and s.bytes > 0
     row.operator("pha.bulk_delete", icon="TRASH")
 
 

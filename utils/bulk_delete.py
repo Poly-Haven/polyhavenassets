@@ -1,7 +1,8 @@
 """The engine of Bulk Delete as plain code for background threads. No bpy, no network.
 
   run_scan      what is in the library: sizes from the sizes cache, else the asset's own info.json (never the network),
-                and per resolution the bytes a delete would free
+                and per resolution the bytes a delete would free. With no asset list given it lists the library itself:
+                every folder that holds an info.json (a built asset), in either layout, described by that info.json
   make_plan     the files a delete of the chosen resolutions of the chosen assets would remove, from what is on disk now
   run_delete    the delete itself: re-plans each asset from disk, removes only files that are in the plan the user
                 confirmed AND in the fresh plan, re-verifying every path right before removing it
@@ -11,6 +12,7 @@ is removed: no whole assets, no 1K files, no .blend, no info.json or thumbnail, 
 Per-file failures (locked or read-only files) are collected and never stop the run.
 """
 
+import json
 import logging
 import os
 import stat
@@ -18,8 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import sizes_cache
-from .asset_paths import find_asset_dir
-from .bulk_plan import BASE_RES, Entry, inside, plan_delete, protected_rels, res_k, safe_rel, scan_asset
+from .asset_paths import TYPE_FOLDERS, find_asset_dir
+from .bulk_plan import BASE_RES, Entry, inside, normalize_files, plan_delete, protected_rels, res_k, safe_rel, scan_asset
 from .bulk_prepare import DiskRes, PrepareState, _from_info, _pool
 
 log = logging.getLogger(__name__)
@@ -48,36 +50,99 @@ class ScanResult:
     skipped: int = 0  # not built, locked, or an unsafe slug / folder
 
 
-def run_scan(lib_dir, assets, state=None):
-    """Scan the built assets of `assets` ({slug: asset dict}) in the library. Returns a ScanResult, or None when
-    cancelled. Read-only: it writes nothing."""
+def list_built(lib_dir):
+    """{slug: (folder, type from the folder it sits in or None)} of every folder in the library that holds an info.json,
+    in both layouts (assets loose in the root, assets in HDRIs/ Textures/ Models/). The root wins when a slug is in both."""
+    lib_dir = Path(lib_dir)
+    found = {}
+    type_of = {name: t for t, name in TYPE_FOLDERS.items()}
+
+    def look(parent, type_):
+        try:
+            with os.scandir(parent) as it:
+                for entry in it:
+                    if entry.is_dir() and (parent != lib_dir or entry.name not in type_of):
+                        folder = Path(entry.path)
+                        if (folder / "info.json").is_file():
+                            found.setdefault(entry.name, (folder, type_))
+        except OSError:
+            pass
+
+    look(lib_dir, None)
+    for name, t in type_of.items():
+        look(lib_dir / name, t)
+    return found
+
+
+def _info_of(folder):
+    """The asset's info.json as a dict, or None (unreadable, or not an object)."""
+    try:
+        with open(Path(folder) / "info.json", "r", encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def run_scan(lib_dir, assets=None, state=None):
+    """Scan the built assets in the library at lib_dir. Returns a ScanResult, or None when cancelled. Read-only: it
+    writes nothing.
+
+    assets is {slug: asset dict} to look at (tests, and the asset list when there is one). With assets=None the library
+    lists itself: every folder with an info.json (list_built), the asset's data being that info.json. That is what the
+    Scan button does: the cached asset list holds whatever Fetch last asked for (one type, say), not what is on disk."""
     lib_dir = Path(lib_dir)
     state = state or PrepareState()
-    slugs = list(assets)
+    from_disk = assets is None
+    dirs = list_built(lib_dir) if from_disk else {}
+    slugs = list(dirs) if from_disk else list(assets)
     cache = sizes_cache.load(lib_dir)
 
     def check(slug):
         if state.cancelled:
             return None
-        a = assets[slug]
-        if not valid_slug(slug) or not isinstance(a, dict):
-            return "skip"
-        type_ = a.get("type")
-        folder = find_asset_dir(lib_dir, slug, type_)
+        info = None
+        if from_disk:
+            folder, folder_type = dirs[slug]
+            info = _info_of(folder)
+            if info is None or info.get("locked") or not valid_slug(slug):
+                return "skip"
+            type_ = info.get("type")
+            if not isinstance(type_, int) or isinstance(type_, bool):
+                type_ = 0 if "hdri" in (info.get("files") or {}) else folder_type
+            if type_ not in TYPE_FOLDERS:
+                return "skip"
+            a = {k: v for k, v in info.items() if k != "files"}
+            a["type"] = type_
+        else:
+            a = assets[slug]
+            if not valid_slug(slug) or not isinstance(a, dict):
+                return "skip"
+            type_ = a.get("type")
+            folder = find_asset_dir(lib_dir, slug, type_)
         if not asset_folder_ok(lib_dir, folder):
             return "skip"
         res_files = None
         if slug in cache:
             res_files = sizes_cache.entry_res_files(cache[slug], a.get("files_hash"), type_)
         if not res_files:
-            res_files = _from_info(folder, a.get("files_hash"), type_, slug)
+            if from_disk:
+                try:
+                    res_files = normalize_files(info["files"], type_, slug) or None
+                except (KeyError, TypeError, AttributeError):
+                    res_files = None
+            else:
+                res_files = _from_info(folder, a.get("files_hash"), type_, slug)
         e = Entry(slug, type_, res_files or None, a.get("files_hash"))
         if not res_files:
-            return e, {}
+            return e, {}, a
         scans = scan_asset(folder, res_files)
         keys = [res_k(k) for k in res_files if k != BASE_RES and res_k(k) is not None]
-        freed = plan_delete([e], keys, lib_dir).assets[0].by_res
-        return e, {r: DiskRes(freed.get(r, 0), s.missing_bytes, s.complete) for r, s in scans.items()}
+        ap = plan_delete([e], keys, lib_dir).assets[0]
+        freed, count = ap.by_res, {}
+        for pf in ap.files:
+            count[pf.spec.res] = count.get(pf.spec.res, 0) + 1
+        return e, {r: DiskRes(freed.get(r, 0), s.missing_bytes, s.complete, count.get(r, 0)) for r, s in scans.items()}, a
 
     found = {}
     if not _pool(state, slugs, check, DISK_WORKERS, lambda slug, out: found.__setitem__(slug, out), "Scanning library"):
@@ -88,9 +153,9 @@ def run_scan(lib_dir, assets, state=None):
         if not out or out == "skip":
             result.skipped += 1
             continue
-        entry, disk = out
+        entry, disk, a = out
         result.entries.append(entry)
-        result.assets[slug] = assets[slug]
+        result.assets[slug] = a
         result.disk[slug] = disk
         if entry.res_files is None:
             result.unknown.append(slug)
@@ -191,7 +256,7 @@ def run_delete(entries, chosen, lib_dir, confirmed, state=None, remove=os.remove
             continue
         fresh = {_rel(ap, pf) for pf in ap.files}
         res.unconfirmed += sum(1 for rel in fresh if rel not in want)
-        protected = protected_rels(e)
+        protected = protected_rels(e, ap.keys)
         touched = False
         for rel in want:
             if state.cancelled:

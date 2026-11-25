@@ -455,11 +455,13 @@ def test_filters_and_selection_drive_the_plan():
     st.set_selected(wm_state, [e.slug for e in r.entries])
     st.apply_settings(wm_state, type_filter="HDRIS", resolutions={"8K"})
     check(len(st.selected_slugs(wm_state)) == len(r.entries), "rows hidden by a filter stay selected")
-    # resolution toggles: at least one stays on, defaults
-    wm_state.res_4k = False
-    check(any(getattr(wm_state, n) for n in ("res_2k", "res_4k", "res_8k", "res_16k", "res_highest")), "at least one resolution stays chosen")
-    wm_state.res_highest = True
-    check("HIGHEST" in wm_state.resolutions and ops.chosen_resolutions(wm_state), "the Highest toggle reaches the chosen set")
+    # the delete toggles (spec 7.3, P5): 2K 4K 8K 16K Above 16K, none chosen to begin with, none allowed
+    wm_state.delete_resolutions = set()
+    check(not ops.chosen_resolutions(wm_state), "no resolution is chosen at the start, and none is allowed")
+    wm_state.del_above_16k = True
+    check(ops.chosen_resolutions(wm_state) == ("ABOVE_16K",), "the Above 16K toggle reaches the chosen set", ops.chosen_resolutions(wm_state))
+    wm_state.del_above_16k = False
+    check(not ops.chosen_resolutions(wm_state), "and clearing the last one leaves none (no 4K comes back)")
 
 
 def test_open_file_warning():
@@ -622,8 +624,9 @@ def test_panel_draw():
     scan_btn = [k for t, n, a, k in layout.log if n == "operator" and a[0] == "pha.bulk_delete_scan"]
     check(scan_btn[0]["text"] == "Rescan" and "Scanned just now" in layout.texts(), "after a scan: Rescan, Scanned just now")
     props = [a[1] for t, n, a, k in layout.log if n == "prop"]
-    for want in ("res_2k", "res_4k", "res_8k", "res_16k", "res_highest", "type_filter", "catalog_filter", "search", "hide_complete"):
+    for want in ("del_2k", "del_4k", "del_8k", "del_16k", "del_above_16k", "type_filter", "catalog_filter", "search", "hide_complete"):
         check(want in props, f"panel draws {want}")
+    check("res_highest" not in props and "res_4k" not in props, "the download toggles (Highest, 4K default) are not on the delete panel")
     check(any("assets" in (x or "") and "match" in (x or "") for x in layout.texts()), "counts line drawn")
     # No library at all
     entry.name = "Not Poly Haven"

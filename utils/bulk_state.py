@@ -30,6 +30,14 @@ DEFAULT_RESOLUTIONS = {"4K"}
 CACHE_LIMIT = 48  # filter results kept per mode (one per distinct filter state; a typed search adds one per letter)
 
 RES_HELP = "Choose this resolution. An asset that does not have it takes its highest below it"
+DELETE_HELP = "Delete this resolution's files from the selected assets that have it. 1K files are always kept"
+DELETE_ITEMS = [
+    ("2K", "2K", DELETE_HELP, 1),
+    ("4K", "4K", DELETE_HELP, 2),
+    ("8K", "8K", DELETE_HELP, 4),
+    ("16K", "16K", DELETE_HELP, 8),
+    ("ABOVE_16K", "Above 16K", "Delete every resolution above 16K (20K, 24K and up) from the selected assets that have one", 16),
+]
 RESOLUTION_ITEMS = [
     ("2K", "2K", RES_HELP, 1),
     ("4K", "4K", RES_HELP, 2),
@@ -102,6 +110,7 @@ class BulkData:
         # Derived from the chosen resolutions (recompute)
         self.res_version = 0
         self.bytes = [0] * n  # -1 unknown
+        self.files = [0] * n  # delete: how many files the chosen resolutions would remove
         self.complete = [False] * n
         self.max_label = [""] * n
         self.bytes_label = [""] * n
@@ -137,6 +146,7 @@ class BulkData:
             avail = self.avail[i]
             if not avail:  # sizes unknown
                 self.bytes[i] = -1
+                self.files[i] = 0
                 self.complete[i] = False
                 self.bytes_label[i] = "?"
                 self.max_label[i] = _px_label(self.assets[i])
@@ -147,6 +157,7 @@ class BulkData:
             disk = self.disk[i]
             if delete:
                 total = sum(disk[r].present_bytes for r in resolved.keys if r in disk)
+                self.files[i] = sum(getattr(disk[r], "files", 0) for r in resolved.keys if r in disk)
             elif self.built[i]:
                 total = sum(disk[r].missing_bytes if r in disk else self.total(i, r) for r in resolved.keys)
                 if self.entries[i].needs_build and "1k" in disk:
@@ -155,7 +166,8 @@ class BulkData:
                 # Not fetched: Fetch's build comes first and brings the 1K files
                 total = self.total(i, "1k") + sum(self.total(i, r) for r in resolved.keys)
             self.bytes[i] = total
-            self.complete[i] = total == 0 and (delete or self.built[i])
+            # Delete with nothing chosen: no row is "complete" (it would hide them all); every row just frees nothing
+            self.complete[i] = total == 0 and (bool(chosen) if delete else self.built[i])
             self.bytes_label[i] = format_bytes(total) if total else ""
             label = resolved.max_key.upper()
             self.max_label[i] = f"{label} (max)" if resolved.capped and not delete else label
@@ -270,6 +282,34 @@ _RES_BOOLS = (("2K", "res_2k"), ("4K", "res_4k"), ("8K", "res_8k"), ("16K", "res
 _batch = []  # non-empty while resolutions is being set: the toggles' callbacks wait for the one recompute at the end
 
 
+_DEL_BOOLS = (("2K", "del_2k"), ("4K", "del_4k"), ("8K", "del_8k"), ("16K", "del_16k"), ("ABOVE_16K", "del_above_16k"))
+
+
+def _on_del_toggle(self, context):
+    """Bulk Delete's toggles: nothing chosen is allowed (and the start), and then nothing can be deleted."""
+    if not _batch:
+        recompute_display(self)
+
+
+def _get_delete_resolutions(self):
+    return sum(bit for (_k, _n, _d, bit), (_key, name) in zip(DELETE_ITEMS, _DEL_BOOLS) if getattr(self, name))
+
+
+def _set_delete_resolutions(self, value):
+    _batch.append(1)
+    try:
+        for (_k, _n, _d, bit), (_key, name) in zip(DELETE_ITEMS, _DEL_BOOLS):
+            setattr(self, name, bool(value & bit))
+    finally:
+        _batch.pop()
+    recompute_display(self)
+
+
+def chosen_of(state, mode=None):
+    """The chosen resolutions of a state as a set: the delete toggles for a delete list, the download ones otherwise."""
+    return set(state.delete_resolutions) if (mode or state.mode) == "DELETE" else set(state.resolutions)
+
+
 def _on_res_toggle(self, context):
     if _batch:
         return
@@ -375,8 +415,24 @@ class PHABulkState(bpy.types.PropertyGroup):
     res_highest: bpy.props.BoolProperty(  # noqa: F821
         name="Highest", description="The highest resolution each asset has", default=False, update=_on_res_toggle
     )
-    # The library folder the list was scanned in (Bulk Delete) or opened for (Bulk Download): a reopened dialog knows its state
-    # is still for that library, and a delete acts on the scanned folder, never on the preference as it is now
+    # Bulk Delete's own toggles: none chosen at the start, and none is allowed (Delete Selected is then disabled)
+    del_2k: bpy.props.BoolProperty(name="2K", description=DELETE_HELP, default=False, update=_on_del_toggle)  # noqa: F821
+    del_4k: bpy.props.BoolProperty(name="4K", description=DELETE_HELP, default=False, update=_on_del_toggle)  # noqa: F821
+    del_8k: bpy.props.BoolProperty(name="8K", description=DELETE_HELP, default=False, update=_on_del_toggle)  # noqa: F821
+    del_16k: bpy.props.BoolProperty(name="16K", description=DELETE_HELP, default=False, update=_on_del_toggle)  # noqa: F821
+    del_above_16k: bpy.props.BoolProperty(  # noqa: F821
+        name="Above 16K", description=DELETE_ITEMS[4][2], default=False, update=_on_del_toggle
+    )
+    delete_resolutions: bpy.props.EnumProperty(  # noqa: F821
+        name="Delete resolutions",
+        description="The resolutions Bulk Delete removes, as a set. None is allowed",
+        items=DELETE_ITEMS,
+        options={"ENUM_FLAG", "HIDDEN"},
+        get=_get_delete_resolutions,
+        set=_set_delete_resolutions,
+    )
+    # The library folder the list was scanned in (Bulk Delete): what a delete acts on, never the preference as it is now.
+    # Bulk Download keeps the library it was opened for, so a reopened dialog knows its state is still for that library.
     library: bpy.props.StringProperty(default="", options={"HIDDEN"})  # noqa: F821
     resolutions: bpy.props.EnumProperty(  # noqa: F821
         name="Resolution",
@@ -451,7 +507,7 @@ def _fill(state, assets, entries, disk, mode, selected, catalogs):
     if want:
         items.foreach_set("selected", [s in want for s in d.slugs])
     state.active_index = -1
-    d.recompute(state.resolutions)
+    d.recompute(chosen_of(state, mode))
     state.scanned_at = int(time.time())
     return d
 
@@ -460,7 +516,7 @@ def recompute_display(state):
     """Re-derive the row labels and byte counts after the resolutions changed."""
     d = get_data(state)
     if d is not None:
-        d.recompute(state.resolutions)
+        d.recompute(chosen_of(state, d.mode))
 
 
 def clear(state):
@@ -502,10 +558,11 @@ def matching_slugs(state):
 class Summary:
     """The numbers of the counts line."""
 
-    def __init__(self, total, matching, selected, hidden, bytes_, unknown):
+    def __init__(self, total, matching, selected, hidden, bytes_, unknown, files=0):
         self.total, self.matching, self.selected, self.hidden, self.bytes, self.unknown = (
             total, matching, selected, hidden, bytes_, unknown,
         )
+        self.files = files  # Bulk Delete: files the chosen resolutions would remove from the selected rows
 
     def counts_text(self):
         text = f"{self.total:,} assets · {self.matching:,} match · {self.selected:,} selected"
@@ -528,7 +585,10 @@ def summary(state):
     chosen = [i for i, s in enumerate(sel) if s]
     shown = sum(1 for i in chosen if flags[i])
     known = [d.bytes[i] for i in chosen if d.bytes[i] >= 0]
-    return Summary(d.n, len(matching), len(chosen), len(chosen) - shown, sum(known), len(chosen) - len(known))
+    return Summary(
+        d.n, len(matching), len(chosen), len(chosen) - shown, sum(known), len(chosen) - len(known),
+        sum(d.files[i] for i in chosen),
+    )
 
 
 def apply_settings(state, resolutions=None, type_filter=None, catalog_filter=None, search=None, hide_complete=None,
@@ -547,4 +607,7 @@ def apply_settings(state, resolutions=None, type_filter=None, catalog_filter=Non
         if value is not None:
             setattr(state, name, value)
     if resolutions is not None:
-        state.resolutions = set(resolutions) or DEFAULT_RESOLUTIONS
+        if state.mode == "DELETE":
+            state.delete_resolutions = set(resolutions)
+        else:
+            state.resolutions = set(resolutions) or DEFAULT_RESOLUTIONS

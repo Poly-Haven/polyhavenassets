@@ -1,12 +1,15 @@
 """Bulk Delete: scan the library, plan and confirm a delete, run it. All disk work is in worker threads that never touch
 bpy (utils/bulk_delete.py); these operators own the main-thread side: the progress bar, the dialog and the list.
 
-    pha.bulk_delete_scan      "Scan Library": fills the list (local only, no network)
+    pha.bulk_delete_scan      "Scan Library": fills the list from the info.json of every built asset (local only, no network)
     pha.bulk_delete           "Delete Selected Files...": plans the delete from the disk as it is now, then opens
     pha.bulk_delete_confirm   the confirmation dialog; OK starts
     pha.bulk_delete_run       the delete, which re-plans from disk again and only removes files the user confirmed
 
 Only resolution files above 1K are ever removed (see utils/bulk_delete.py). Registered by ui/prefs_bulk_delete.py.
+
+The list remembers the library folder it was scanned in (state.library). A delete acts on that folder, never on whatever the
+preference names now, and is refused (with a "Scan again") when the two differ.
 
 Every job owns its cancel Event (utils/live_jobs.py), and no job may start while an earlier job's thread is still alive.
 """
@@ -14,6 +17,7 @@ Every job owns its cancel Event (utils/live_jobs.py), and no job may start while
 import json
 import logging
 import os
+from pathlib import Path
 
 import bpy
 
@@ -46,13 +50,29 @@ def library_dir(context):
     return lib_dir, None
 
 
+LIBRARY_CHANGED = "The library folder changed. Scan again."
+
+
 def chosen_resolutions(state):
-    return tuple(sorted(state.resolutions))
+    return tuple(sorted(state.delete_resolutions))
 
 
 def resolution_text(chosen):
-    names = [("each asset's highest" if c == "HIGHEST" else c) for c in sorted(chosen, key=lambda c: (c == "HIGHEST", len(c), c))]
-    return ", ".join(names)
+    named = {"HIGHEST": "each asset's highest", "ABOVE_16K": "Above 16K"}
+    return ", ".join(named.get(c, c) for c in sorted(chosen, key=lambda c: (c == "ABOVE_16K", len(c), c)))
+
+
+def same_library(a, b):
+    """Do two library paths name the same folder?"""
+    if not a or not b:
+        return False
+    return os.path.normcase(os.path.realpath(str(a))) == os.path.normcase(os.path.realpath(str(b)))
+
+
+def library_changed(state, lib_dir):
+    """True when the list was scanned in another folder than lib_dir (the preference's, now). Before any scan there is
+    nothing to be out of date."""
+    return state.scanned_at != 0 and not same_library(state.library, lib_dir)
 
 
 # --- The open file --------------------------------------------------------------------------------------------
@@ -80,9 +100,10 @@ def open_file_image_users(paths):
 
 class _Job:
     def __init__(self):
-        self.state = PrepareState()
+        self.state = PrepareState()  # its Event is this job's own cancel flag
         self.error = None
         self.result = None
+        self.lib = ""  # the folder this job works in
 
 
 class _ThreadedOperator:
@@ -99,11 +120,12 @@ class _ThreadedOperator:
     def poll(cls, context):
         return live_jobs.idle(cls, context)
 
-    def start(self, context, work, *args):
+    def start(self, context, work, *args, lib=""):
         if live_jobs.busy():  # an earlier job's thread is still stopping
             self.report({"WARNING"}, live_jobs.STILL_STOPPING)
             return {"CANCELLED"}
         job = self.job = _Job()
+        job.lib = lib
         word = self.word  # the thread must not read the operator (an RNA struct)
 
         def run():
@@ -191,17 +213,17 @@ class PHA_OT_bulk_delete_scan(_ThreadedOperator, bpy.types.Operator):
         if error:
             self.report({"ERROR"}, error)
             return {"CANCELLED"}
-        error, assets = load_asset_list(lib_dir)
-        if error:
-            self.report({"ERROR"}, error)
-            return {"CANCELLED"}
-        return self.start(context, lambda state: engine.run_scan(lib_dir, assets, state))
+        # The list is what is in the library's folders (every info.json), not the cached asset list: Fetch writes that
+        # one type at a time
+        return self.start(context, lambda state: engine.run_scan(lib_dir, None, state), lib=str(lib_dir))
 
     def done(self, context, job):
         if job.result is None:  # cancelled
             self.report({"INFO"}, "Scan cancelled")
             return {"CANCELLED"}
-        fill_state(context.window_manager.pha_props.bulk_delete, job.result, _reselect)
+        state = context.window_manager.pha_props.bulk_delete
+        fill_state(state, job.result, _reselect)
+        state.library = job.lib
         _reselect.clear()
         return {"FINISHED"}
 
@@ -226,14 +248,21 @@ class PHA_OT_bulk_delete(_ThreadedOperator, bpy.types.Operator):
         if error:
             self.report({"ERROR"}, error)
             return {"CANCELLED"}
+        if library_changed(state, lib_dir):  # the preference points somewhere else than where the list was scanned
+            self.report({"ERROR"}, LIBRARY_CHANGED)
+            return {"CANCELLED"}
+        lib_dir = Path(state.library)  # the scanned folder: what the list is about
         entries = bulk_state.selected_entries(state)
         if not entries:
             self.report({"WARNING"}, "No assets are selected")
             return {"CANCELLED"}
         chosen = chosen_resolutions(state)
+        if not chosen:
+            self.report({"WARNING"}, "Choose the resolutions to delete first")
+            return {"CANCELLED"}
         last_report = ""
         self.ctx = (entries, chosen, lib_dir)
-        return self.start(context, lambda st: engine.make_plan(entries, chosen, lib_dir, st))
+        return self.start(context, lambda st: engine.make_plan(entries, chosen, lib_dir, st), lib=str(lib_dir))
 
     def done(self, context, job):
         global pending
@@ -271,6 +300,12 @@ class PHA_OT_bulk_delete_confirm(bpy.types.Operator):
         return pending is not None
 
     def invoke(self, context, event):
+        global pending
+        lib_dir, _error = library_dir(context)
+        if lib_dir is None or not same_library(pending["lib_dir"], lib_dir):  # changed since the plan was made
+            pending = None
+            self.report({"ERROR"}, LIBRARY_CHANGED)
+            return {"CANCELLED"}
         plan = pending["plan"]
         return context.window_manager.invoke_props_dialog(
             self, width=420, title="Delete Files", confirm_text=f"Delete {format_bytes(plan.bytes)}"
@@ -283,6 +318,7 @@ class PHA_OT_bulk_delete_confirm(bpy.types.Operator):
             text=f"Permanently delete {plan.file_count:,} files ({format_bytes(plan.bytes)}) from {plan.asset_count:,} assets?",
             icon="ERROR",
         )
+        col.label(text=f"Library: {pending['lib_dir']}", icon="BLANK1")
         col.label(text=f"Resolutions: {resolution_text(chosen)}. 1K files are always kept.", icon="BLANK1")
         col.label(text="You can download them again at any time.", icon="BLANK1")
         if users:
@@ -293,9 +329,20 @@ class PHA_OT_bulk_delete_confirm(bpy.types.Operator):
             row.label(text=f"{users:,} {noun} in the open file {verb} these files and will go missing.", icon="ERROR")
 
     def execute(self, context):
+        global pending
         if pending is None:
             return {"CANCELLED"}
-        return bpy.ops.pha.bulk_delete_run("INVOKE_DEFAULT")
+        lib_dir, _error = library_dir(context)
+        if lib_dir is None or not same_library(pending["lib_dir"], lib_dir):
+            pending = None
+            self.report({"ERROR"}, LIBRARY_CHANGED)
+            return {"CANCELLED"}
+        try:
+            bpy.ops.pha.bulk_delete_run("INVOKE_DEFAULT")
+        except RuntimeError as e:  # its poll failed (a job is still stopping): nothing runs, and Delete must not stay greyed out
+            pending = None
+            self.report({"ERROR"}, f"Could not start the delete: {e}")
+        return {"FINISHED"}
 
     def cancel(self, context):
         global pending

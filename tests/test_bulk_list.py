@@ -382,6 +382,7 @@ def test_empty_list():
 def test_delete_mode():
     bs = MODS["bs"]
     st = fresh("DELETE")
+    st.delete_resolutions = {"4K"}
     check(st.mode == "DELETE", "mode set")
     check(bs.get_data(state("DOWNLOAD")) is None or bs.get_data(state("DOWNLOAD")) is not bs.get_data(st), "separate data per state")
     pick(st, "sky_c", "rock_b", "rock_a", "chair_b")
