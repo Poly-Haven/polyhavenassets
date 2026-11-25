@@ -274,10 +274,18 @@ def draw_adjust_section(layout, target, info, location, summary=None):
     def slider(control, name):
         return control, lambda col: col.prop(owner, prefix + name, slider=True)
 
+    def tint(col):
+        if location == ASSET_BROWSER:  # no label column here: the label sits in the row with the swatch, not on a line of its own
+            row = col.row()
+            row.label(text="Tint")
+            row.prop(owner, prefix + "tint", text="")
+        else:
+            col.prop(owner, prefix + "tint")
+
     rows = [
         slider(tex_tree.BRIGHTNESS, "brightness"),
         slider(tex_tree.SATURATION, "saturation"),
-        (tex_tree.TINT, lambda col: col.prop(owner, prefix + "tint")),
+        (tex_tree.TINT, tint),
         slider(tex_tree.ROUGHNESS, "roughness"),
     ]
     if summary is None:

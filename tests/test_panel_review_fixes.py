@@ -366,6 +366,27 @@ def test_scale_fix_offered_without_a_recognised_mapping():
     check(result == {"FINISHED"} and tuple(extra.inputs["Scale"].default_value) != before, "and the operator still works on that material", str(result))
 
 
+# 10. Tint in the asset browser is one row like the others ---------------------------------------------------------
+
+
+def test_tint_row_in_the_browser():
+    setup()
+    fixtures.new_scene()
+    mat, _plane = fixtures.append_texture()
+    target = state["targets"].resolve_material(bpy.context, mat)
+    info = state["tree"].analyse(mat)
+    for location in (state["panel"].ASSET_BROWSER, state["panel"].PROPERTIES):
+        layout = FakeLayout()
+        state["panel"].draw_adjust_section(layout, target, info, location)
+        tint = [(args, kw) for n, args, kw in layout.log if n == "prop" and args[1:] == ("pha_tint",)]
+        labels = [kw.get("text") for n, _a, kw in layout.log if n == "label"]
+        if location == state["panel"].ASSET_BROWSER:
+            check(len(tint) == 1 and tint[0][1].get("text") == "" and "Tint" in labels, "browser: the Tint label shares its row with the swatch", str((tint, labels)))
+            check(layout.log.index(next(l for l in layout.log if l[0] == "label" and l[2].get("text") == "Tint")) < layout.log.index(next(l for l in layout.log if l[0] == "prop" and l[1][1:] == ("pha_tint",))), "label first, then the swatch")
+        else:
+            check(len(tint) == 1 and "text" not in tint[0][1] and "Tint" not in labels, "Properties editor and 3D view: Tint is the plain property in the label column", str((tint, labels)))
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -382,4 +403,5 @@ if __name__ == "__main__":
         test_legacy_world_draws_as_before,
         test_linked_reason_has_no_trailing_period,
         test_scale_fix_offered_without_a_recognised_mapping,
+        test_tint_row_in_the_browser,
     )
