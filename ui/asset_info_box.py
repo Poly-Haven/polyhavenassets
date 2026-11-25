@@ -91,7 +91,7 @@ def draw(self, context, layout, asset_id):
 
     row = box.row()
     row.operator("wm.url_open", text="View on polyhaven.com", icon="URL").url = (
-        f"https://polyhaven.com/a/{self.asset_id}"
+        f"https://polyhaven.com/a/{asset_id}"
     )
     row.operator("wm.url_open", text="Support us!", icon_value=i["patreon"].icon_id).url = (
         "https://www.patreon.com/polyhaven/overview"

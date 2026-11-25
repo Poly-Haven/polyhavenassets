@@ -1,5 +1,6 @@
 import bpy
 import logging
+from ..utils import targets
 
 log = logging.getLogger(__name__)
 
@@ -11,7 +12,7 @@ class PHA_MT_lod_switch(bpy.types.Menu):
     )
 
     def draw(self, context):
-        ref = context.object.instance_collection.library_weak_reference
+        ref = targets.context_instance(context).instance_collection.library_weak_reference
         filepath = ref.filepath
         lods = []
         log.debug(f"Getting LODs for {filepath}")

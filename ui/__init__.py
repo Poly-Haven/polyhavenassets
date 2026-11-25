@@ -14,6 +14,7 @@ from . import prefs_lib_reminder
 from . import asset_lib_support
 from . import asset_lib_titlebar
 from . import statusbar
+from . import asset_panel
 from . import PT_asset_hdri
 from . import PT_asset_model
 from . import PT_asset_texture
@@ -26,6 +27,7 @@ importer.reload(prefs_lib_reminder)
 importer.reload(asset_lib_support)
 importer.reload(asset_lib_titlebar)
 importer.reload(statusbar)
+importer.reload(asset_panel)
 importer.reload(PT_asset_hdri)
 importer.reload(PT_asset_model)
 importer.reload(PT_asset_texture)

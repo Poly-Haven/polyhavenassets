@@ -1,6 +1,6 @@
 import bpy
 import logging
-from ..utils.is_ph_asset import is_ph_asset
+from ..utils import targets
 from ..utils.get_asset_info import get_asset_info
 from ..utils.get_asset_lib import get_asset_lib
 from ..utils.abspath import abspath
@@ -13,14 +13,17 @@ _bl_label = "Resolution"
 _bl_description = "Choose between the available texture resolutions for this asset and download its files if needed"
 
 
-def _draw(self, context, asset):
-    asset_id = is_ph_asset(context, asset)
+def _draw(self, context, target):
+    if target is None:
+        return
+    asset_id = target.asset_id
     info = get_asset_info(context, asset_id)
     if not info or "files" not in info:
         # e.g. a locked early-access placeholder made by the v2 extension in a shared library
         self.layout.label(text="No files for this asset yet")
         return
-    if isinstance(asset, bpy.types.World):
+    is_hdri = target.kind == targets.HDRI
+    if is_hdri:
         files = info["files"]["hdri"]
     else:
         files = info["files"]["blend"]
@@ -31,7 +34,7 @@ def _draw(self, context, asset):
 
     for res in sorted_resolutions:
         local = True
-        if isinstance(asset, bpy.types.World):
+        if is_hdri:
             size = files[res]["hdr"]["size"]
             if not (folder / f"{asset_id}_{res}.hdr").exists():
                 local = False
@@ -55,7 +58,7 @@ class PHA_MT_resolution_switch_hdri(bpy.types.Menu):
     bl_description = _bl_description
 
     def draw(self, context):
-        _draw(self, context, context.world)
+        _draw(self, context, targets.context_target(context, targets.HDRI))
 
 
 class PHA_MT_resolution_switch_texture(bpy.types.Menu):
@@ -63,7 +66,7 @@ class PHA_MT_resolution_switch_texture(bpy.types.Menu):
     bl_description = _bl_description
 
     def draw(self, context):
-        _draw(self, context, context.material)
+        _draw(self, context, targets.context_target(context, targets.TEXTURE))
 
 
 class PHA_MT_resolution_switch_model(bpy.types.Menu):
@@ -71,4 +74,4 @@ class PHA_MT_resolution_switch_model(bpy.types.Menu):
     bl_description = _bl_description
 
     def draw(self, context):
-        _draw(self, context, context.object.instance_collection)
+        _draw(self, context, targets.context_target(context, targets.MODEL))

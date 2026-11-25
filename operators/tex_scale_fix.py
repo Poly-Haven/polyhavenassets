@@ -6,6 +6,7 @@ from mathutils import Vector
 import numpy
 from ..utils.is_ph_asset import is_ph_asset
 from ..utils.tex_users import tex_users
+from ..utils.targets import context_material
 from ..utils import mesh_helpers
 
 log = logging.getLogger(__name__)
@@ -22,14 +23,16 @@ class PHA_OT_tex_scale_fix(bpy.types.Operator):
 
     @classmethod
     def poll(self, context):
-        if not hasattr(context, "material"):
+        material = context_material(context)
+        if material is None:
             return False
 
-        self.asset_id = is_ph_asset(context, context.material)
+        self.asset_id = is_ph_asset(context, material)
         return bool(self.asset_id)
 
     def execute(self, context):
-        objects = set(tex_users(context))
+        material = context_material(context)
+        objects = set(tex_users(context, material))
 
         # Force object mode, to ensure uv map is up to date
         obj_mode = bpy.context.active_object.mode
@@ -68,8 +71,8 @@ class PHA_OT_tex_scale_fix(bpy.types.Operator):
             uv_areas.append(total_uv_area)
 
         # Calculate multiplier
-        tex_area = (context.material["Real Scale (mm)"][0] / 1000) * (context.material["Real Scale (mm)"][1] / 1000)
-        aspect_ratio = context.material["Real Scale (mm)"][1] / context.material["Real Scale (mm)"][0]
+        tex_area = (material["Real Scale (mm)"][0] / 1000) * (material["Real Scale (mm)"][1] / 1000)
+        aspect_ratio = material["Real Scale (mm)"][1] / material["Real Scale (mm)"][0]
         sqrt_aspect_ratio = math.sqrt(aspect_ratio)
         average_surface_area = numpy.mean(surface_areas)
         average_uv_area = numpy.mean(uv_areas)
@@ -82,7 +85,7 @@ class PHA_OT_tex_scale_fix(bpy.types.Operator):
         )
 
         # Scale texture using multiplier
-        for node in context.material.node_tree.nodes:
+        for node in material.node_tree.nodes:
             if node.type == "MAPPING":
                 node.inputs["Scale"].default_value.x = multiplier * sqrt_aspect_ratio
                 node.inputs["Scale"].default_value.y = multiplier / sqrt_aspect_ratio

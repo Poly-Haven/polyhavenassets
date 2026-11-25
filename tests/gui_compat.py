@@ -6,7 +6,10 @@ It opens a window, drives it with simulated events (the click positions are laid
 quits. Results go to the console and to gui_compat.log in the work folder.
 Checks:
   1. context.asset is the active asset in the asset browser's left (TOOLS) region.
-  2. A property with a get/set that changes the node tree, edited in the UI, pushes an undo step that takes the
+  2. The shared draw function runs with a real UILayout in a 3D view Item-tab style panel (header and body).
+  3. A menu opened from the panel's header sees the panel's context pointer (pha_target_id), and an operator
+     chosen from it acts on that target although the 3D view has no context.material.
+  4. A property with a get/set that changes the node tree, edited in the UI, pushes an undo step that takes the
      node change back (Ctrl+Z) and brings it back (Ctrl+Shift+Z).
 """
 
@@ -71,17 +74,46 @@ def area_of(type_):
 
 
 def register_test_panel():
+    panel_module = fixtures.addon_module("ui.asset_panel")
+    targets = fixtures.addon_module("utils.targets")
+    seen = state.setdefault("seen", {"header_layout": [], "body_layout": [], "menu_pointer": [], "menu_target": []})
+
     class PHATEST_PT_item(bpy.types.Panel):
-        bl_label = "PHA undo test"
+        bl_label = " "
         bl_space_type = "VIEW_3D"
         bl_region_type = "UI"
         bl_category = "Item"
+        bl_options = {"HEADER_LAYOUT_EXPAND"}
+
+        @classmethod
+        def poll(cls, context):
+            return targets.resolve_item_target(context) is not None
+
+        def draw_header(self, context):
+            target = targets.resolve_item_target(context)
+            seen["header_layout"].append(type(self.layout).__name__)
+            panel_module.draw_asset_header(self.layout, context, target)
 
         def draw(self, context):
-            state.setdefault("body_layout", []).append(type(self.layout).__name__)
-            self.layout.prop(context.active_object.active_material, "pha_undo_test", text="Undo test")
+            target = targets.resolve_item_target(context)
+            seen["body_layout"].append(type(self.layout).__name__)
+            panel_module.draw_asset_panel(self.layout, context, target, panel_module.VIEW3D)
+            self.layout.prop(target.id, "pha_undo_test", text="Undo test")
 
     bpy.utils.register_class(PHATEST_PT_item)
+
+    # Spy on what a menu sees when it is drawn
+    original = targets.context_target
+
+    def spy(context, kind):
+        seen["menu_pointer"].append(getattr(context, "pha_target_id", None))
+        target = original(context, kind)
+        seen["menu_target"].append(target)
+        return target
+
+    targets.context_target = spy
+    menus = fixtures.addon_module("ui.MT_resolution_switch")
+    menus.targets.context_target = spy
 
     def get(self):
         return any(n.name == "PHA Undo Test" for n in self.node_tree.nodes)
@@ -101,6 +133,8 @@ def register_test_panel():
 
 def step_setup():
     fixtures.setup_library()
+    fixtures.add_resolution(fixtures.TEXTURE, "2k")
+    fixtures.load_addon()
     fixtures.new_scene()
     material, plane = fixtures.append_texture()
     fixtures.select(plane)
@@ -182,17 +216,45 @@ def step_asset_browser_check():
 
 def step_open_tab():
     """Make the PHATest tab current in the 3D view sidebar."""
-    region = state["region"]
     state["area"].tag_redraw()
     screenshot("tab_before")
 
 
 def step_panel_check():
-    check("UILayout" in state.get("body_layout", []), "a test panel drew with a real UILayout")
+    seen = state["seen"]
+    check("UILayout" in seen["header_layout"], "test Item-tab panel drew its header with a real UILayout", str(seen["header_layout"][:2]))
+    check("UILayout" in seen["body_layout"], "test Item-tab panel drew its body with a real UILayout", str(seen["body_layout"][:2]))
     screenshot("panel")
 
 
 H = 900  # window height; the layout below is for --window-geometry 100 100 1500 900 (screen y is top-down)
+
+
+def step_open_menu():
+    state["seen"]["menu_pointer"].clear()
+    click(1162, H - 484)
+
+
+def step_menu_check():
+    screenshot("menu")
+    ptrs = state["seen"]["menu_pointer"]
+    check(bool(ptrs), "the resolution menu was opened from the panel header")
+    check(
+        bool(ptrs) and ptrs[-1] == state["material"],
+        "the menu sees the panel's pha_target_id although the 3D view has no context.material",
+        str(ptrs[-2:]),
+    )
+
+
+def step_pick_2k():
+    click(1194, H - 527)
+
+
+def step_pick_2k_check():
+    material = state["material"]
+    check(material.get("res") == "2k", "choosing 2K in the menu switched the material via the pointer", str(material.get("res")))
+    paths = [n.image.filepath for n in material.node_tree.nodes if getattr(n, "image", None)]
+    check(bool(paths) and all("_2k." in p for p in paths), "the material's images are now 2k", str(paths))
 
 
 def has_undo_node():
@@ -202,7 +264,7 @@ def has_undo_node():
 
 def step_undo_click():
     check(not has_undo_node(), "undo test starts without the injected node")
-    click(981, H - 514)
+    click(981, H - 693)
 
 
 def step_undo_check_set():
@@ -218,6 +280,54 @@ def step_undo_check_undone():
 
 def step_undo_check_redone():
     check(has_undo_node(), "Ctrl+Shift+Z brought it back")
+
+
+def step_properties_setup():
+    """Check 5: the three existing Properties panels draw their headers through the shared function.
+    (PHA_PT_asset_model says bl_context = "data", but as a child of OBJECT_PT_context_object it is drawn in the
+    Object tab, which is where Blender puts it; that is how it has always behaved.)"""
+    panel_module = fixtures.addon_module("ui.asset_panel")
+    calls = state["props_calls"] = []
+    original = panel_module.draw_asset_header
+
+    def spy(layout, context, target):
+        calls.append((target.kind, type(layout).__name__, type(context.space_data).__name__))
+        return original(layout, context, target)
+
+    panel_module.draw_asset_header = spy
+    state["world"] = fixtures.append_hdri()
+    state["col"], state["empty"] = fixtures.append_model(fixtures.MODEL_MULTI)
+    state["props_area"] = area_of("PROPERTIES")
+
+
+def step_properties_tab(tab):
+    def run():
+        state["props_calls"].clear()
+        if tab == "OBJECT":
+            fixtures.select(state["empty"])
+        elif tab == "MATERIAL":
+            fixtures.select(bpy.data.objects[f"{fixtures.TEXTURE}_plane"])  # undo replaced the datablocks
+        state["props_area"].tag_redraw()
+        state["steps"].insert(0, (1.0, set_tab))  # the tab only exists once the selection has redrawn
+
+    def set_tab():
+        state["props_calls"].clear()
+        state["props_area"].spaces.active.context = tab
+        state["props_area"].tag_redraw()
+
+    return run
+
+
+def step_properties_check(tab, kind):
+    def run():
+        calls = state["props_calls"]
+        check(
+            any(c[0] == kind and c[1] == "UILayout" and c[2] == "SpaceProperties" for c in calls),
+            f"Properties {tab} tab: the {kind} panel drew its header in a real Properties editor",
+            str(calls[:3]),
+        )
+
+    return run
 
 
 def finish():
@@ -253,10 +363,21 @@ def start():
         (2.0, step_asset_browser_check),
         (1.0, step_open_tab),
         (1.0, step_panel_check),
+        (1.0, step_open_menu),
+        (1.0, step_menu_check),
+        (1.0, step_pick_2k),
+        (1.5, step_pick_2k_check),
         (1.0, step_undo_click),
         (1.0, step_undo_check_set),
         (1.0, step_undo_check_undone),
         (1.0, step_undo_check_redone),
+        (1.0, step_properties_setup),
+        (1.0, step_properties_tab("MATERIAL")),
+        (1.0, step_properties_check("MATERIAL", "TEXTURE")),
+        (1.0, step_properties_tab("WORLD")),
+        (1.0, step_properties_check("WORLD", "HDRI")),
+        (1.0, step_properties_tab("OBJECT")),
+        (1.0, step_properties_check("OBJECT", "MODEL")),
     ]
     bpy.app.timers.register(driver, first_interval=2.0)
 

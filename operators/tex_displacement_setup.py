@@ -1,6 +1,7 @@
 import bpy
 from ..icons import get_icons
 from ..utils.tex_users import tex_users
+from ..utils.targets import context_material
 from ..utils.dpi_factor import dpi_factor
 import logging
 
@@ -72,7 +73,7 @@ class PHA_OT_tex_displacement_setup(bpy.types.Operator):
         if using_cycles:
             if bpy.app.version < (5, 0, 0):  # Displacement no longer experimental in 5.0
                 context.scene.cycles.feature_set = "EXPERIMENTAL"
-        objects = tex_users(context)
+        objects = tex_users(context, context_material(context))
         for obj in objects:
             if using_cycles:
                 if hasattr(obj.cycles, "use_adaptive_subdivision"):  # Moved from obj to modifier props in 5.0
@@ -94,8 +95,8 @@ class PHA_OT_tex_displacement_setup(bpy.types.Operator):
     @classmethod
     def setup_mesh_displacement(self, context, subdivisions=6):
         """Add subdiv & a displacement modifiers to *physically* displace the mesh"""
-        objects = tex_users(context)
-        material: bpy.types.Material = context.material
+        material: bpy.types.Material = context_material(context)
+        objects = tex_users(context, material)
         if hasattr(material, "displacement_method"):
             material.displacement_method = "BUMP"  # 4.1+ compatibility
         else:

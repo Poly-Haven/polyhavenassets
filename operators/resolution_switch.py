@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from time import sleep
 from ..utils.get_asset_info import get_asset_info
 from ..utils.get_asset_lib import get_asset_lib
+from ..utils import targets
 from ..utils.abspath import abspath
 from ..utils import progress
 from ..utils.update_image import update_image
@@ -96,27 +97,31 @@ class PHA_OT_resolution_switch(bpy.types.Operator):
 
         info = get_asset_info(context, self.asset_id)
 
-        datablock = None
+        target = targets.context_target(context, targets.KIND_OF_TYPE[info["type"]])
+        if target is None:
+            self.report({"ERROR"}, f"Cannot find {self.asset_id} in this file")
+            return {"CANCELLED"}
+        if not target.editable:
+            self.report({"ERROR"}, target.reason)
+            return {"CANCELLED"}
+
+        datablock = target.id
         trees = []
-        if info["type"] == 0:
-            datablock = context.world
-            trees.append(datablock.node_tree)
-        elif info["type"] == 1:
-            datablock = context.material
+        if info["type"] in (0, 1):
             trees.append(datablock.node_tree)
         elif info["type"] == 2:
-            if context.object and context.object.instance_collection:
-                datablock = context.object.instance_collection
+            # Every material of the model, whether it is instanced, appended or made real
+            materials = list(target.materials)
+            if isinstance(datablock, bpy.types.Collection):
                 for obj in datablock.all_objects:
-                    for mat in obj.material_slots:
-                        if not hasattr(mat.material, "node_tree"):
-                            continue
-                        trees.append(mat.material.node_tree)
-                        mat.material["res"] = self.res
-            else:
-                # "Made real" asset, changing resolution from material settings
-                datablock = context.material
-                trees.append(datablock.node_tree)
+                    for slot in obj.material_slots:
+                        if slot.material is not None and slot.material not in materials:
+                            materials.append(slot.material)
+            for mat in materials:
+                if not hasattr(mat, "node_tree") or mat.node_tree is None:
+                    continue
+                trees.append(mat.node_tree)
+                mat["res"] = self.res
         datablock["res"] = self.res
 
         images = []
