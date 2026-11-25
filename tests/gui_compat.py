@@ -97,9 +97,12 @@ def register_test_panel():
         def draw(self, context):
             target = targets.resolve_item_target(context)
             seen["body_layout"].append(type(self.layout).__name__)
+            self.layout.prop(target.id, "pha_undo_test", text="Undo test")  # first: the real panel is tall, the rest is below the fold
             panel_module.draw_asset_panel(self.layout, context, target, panel_module.VIEW3D)
-            self.layout.prop(target.id, "pha_undo_test", text="Undo test")
 
+    # The add-on's own Item tab panel draws the same thing at the top of the tab; take it out so the test panel is where the
+    # click positions below expect it (the real panels are checked by gui_panels.py)
+    bpy.utils.unregister_class(bpy.types.PHA_PT_view3d_asset)
     bpy.utils.register_class(PHATEST_PT_item)
 
     # Spy on what a menu sees when it is drawn
@@ -227,7 +230,7 @@ def step_panel_check():
     screenshot("panel")
 
 
-DIALOG_OK = (1095, 639)  # set from the screenshot of the dialog
+DIALOG_OK = (1095, 873)  # set from the screenshot of the dialog
 H = 900  # window height; the layout below is for --window-geometry 100 100 1500 900 (screen y is top-down)
 
 
@@ -265,7 +268,7 @@ def has_undo_node():
 
 def step_undo_click():
     check(not has_undo_node(), "undo test starts without the injected node")
-    click(981, H - 693)
+    click(981, H - 514)  # the Undo test checkbox, the first row of the panel body
 
 
 def step_undo_check_set():
@@ -294,7 +297,7 @@ def step_dialog_open():
         return original(context)
 
     mod.context_material = spy
-    click(1150, H - 514)  # Set up displacement...
+    click(1150, H - 758)  # Set up displacement...
 
 
 def step_dialog_shot():
@@ -312,7 +315,9 @@ def step_dialog_ok():
 def step_dialog_check():
     plane = bpy.data.objects[f"{fixtures.TEXTURE}_plane"]
     types = [m.type for m in plane.modifiers]
-    check("SUBSURF" in types, "displacement dialog's execute set up the panel's material from the Item tab", str(types))
+    method = plane.active_material.displacement_method if hasattr(plane.active_material, "displacement_method") else None
+    # The dialog's default is Material displacement (the render method) in EEVEE, Modifier (Subsurf) is the other choice
+    check("SUBSURF" in types or method in ("DISPLACEMENT", "BOTH"), "displacement dialog's execute set up the panel's material from the Item tab", f"{types} {method}")
     seen = state["dialog_seen"]
     log(f"INFO dialog calls (pointer, context.material): {seen}")
 

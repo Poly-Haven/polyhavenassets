@@ -6,8 +6,7 @@ Not part of the headless run (tests/run.py globs test_*.py). Run it with
 (do not touch the mouse meanwhile; it quits by itself). Env: PHA_GUI_SHOTS (screenshot folder, default
 C:\Poly Haven\info\addon_v1.2.4\screenshots), PHA_GUI_TAG (default the Blender version, e.g. 4.5).
 
-The library is a throwaway under E:\pha_tests\wp7\gui_lib (tests/bulk_delete_lib.py). The add-on's preferences draw is
-wrapped here, test-only, to call draw_bulk_delete after its first row, where the real one will. Everything the add-on
+The library is a throwaway under E:\pha_tests\wp7\gui_lib (tests/bulk_delete_lib.py). The add-on's own preferences draw the panel. Everything the add-on
 does goes through its real operators: scan (modal, thread), Delete Selected Files (plan, then the dialog), OK (delete
 job, then the rescan), and the statusbar cancel.
 """
@@ -28,8 +27,8 @@ TAG = os.environ.get("PHA_GUI_TAG", "{}.{}".format(*bpy.app.version[:2]))
 SHOTS = Path(os.environ.get("PHA_GUI_SHOTS", r"C:\Poly Haven\info\addon_v1.2.4\screenshots"))
 LIB = lib.WORK / "gui_lib"
 LOG = lib.WORK / f"gui_bulk_delete_{TAG}.log"
-OK_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_OK", "0,0").split(","))  # set from the dialog screenshot
-HEADER_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_HEADER", "0,0").split(","))  # the panel header, screenshot px
+OK_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_OK", "177,492").split(","))  # the dialog's Delete button, from its screenshot at 900x1100
+HEADER_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_HEADER", "242,388").split(","))  # the panel header, screenshot px at 900x1100
 
 lines = []
 counts = {"passed": 0, "failed": 0}
@@ -63,6 +62,7 @@ def override():
 
 
 def screenshot(name):
+    name = os.environ.get("PHA_SHOT_PREFIX", "real_") + name[len("real_"):]  # "integrated_" for a run with the add-on installed
     SHOTS.mkdir(parents=True, exist_ok=True)
     path = str(SHOTS / f"{name}_{TAG}.png")
     with bpy.context.temp_override(window=window(), screen=window().screen):
@@ -117,10 +117,6 @@ def setup():
     ops_mod = fixtures.addon_module("operators.bulk_delete")
     ui = fixtures.addon_module("ui.prefs_bulk_delete")
     bp = fixtures.addon_module("utils.bulk_plan")
-    ui.register()
-    cancel_op = fixtures.addon_module("operators.cancel_download")
-    if not hasattr(bpy.types, "PHA_OT_cancel_download"):
-        bpy.utils.register_class(cancel_op.PHA_OT_cancel_download)
     M.update(ops=ops_mod, ui=ui, bp=bp, eng=fixtures.addon_module("utils.bulk_delete"))
     M["folders"] = lib.build(LIB, lib.pick(14), bp, "typed")
     prefs = bpy.context.preferences
@@ -128,24 +124,6 @@ def setup():
     libs = prefs.filepaths.asset_libraries
     entry = next((x for x in libs if x.name.lower() == "poly haven"), None) or libs.new(name="Poly Haven", directory=str(LIB))
     entry.path = str(LIB)
-    # Test-only: the add-on's preferences draw with the panel after the first row, where the real one will draw it
-    import importlib
-
-    addon_mod = importlib.import_module(fixtures.PACKAGE)
-    cls = addon_mod.PHAPreferences
-
-    def draw(self, context):
-        layout = self.layout
-        row = layout.row()
-        row.prop(self, "disable_ssl_verify")
-        op = row.operator("pha.pull_from_polyhaven", text="Revalidate All Assets")
-        op.asset_type = "all"
-        op.revalidate = True
-        ui.draw_bulk_delete(layout, context)
-        addon_mod.ui.prefs_lib_reminder.prefs_lib_reminder(self, context)
-        addon_mod.addon_updater_ops.update_settings_ui(self, context)
-
-    cls.draw = draw
     area = next(a for a in window().screen.areas if a.type == "VIEW_3D")
     area.type = "PREFERENCES"
     prefs.active_section = "ADDONS"

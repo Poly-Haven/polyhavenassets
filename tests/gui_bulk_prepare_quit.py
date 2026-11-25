@@ -40,22 +40,26 @@ def parent():
     for exe in run.builds():
         for n in range(ROUNDS):
             MARKER.unlink(missing_ok=True)
-            proc = subprocess.Popen(
-                [str(exe), "--factory-startup", "--enable-event-simulate", "--window-geometry", "100", "100", "1500", "900", "--python", str(HERE)],
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            )
-            t_quit = None
-            deadline = time.monotonic() + 120
-            while proc.poll() is None and time.monotonic() < deadline:
-                if t_quit is None and MARKER.exists():
-                    t_quit = time.monotonic()
-                if t_quit is not None and time.monotonic() - t_quit > 30:
-                    break
-                time.sleep(0.05)
-            alive = proc.poll() is None
-            if alive:
-                proc.kill()
-            out = proc.communicate()[0]
+            # Blender's output goes to a file (a pipe nobody reads fills up and freezes Blender) and a hard limit kills the whole tree
+            logfile = WORK / f"quit_{exe.parent.name}_{n + 1}.out.txt"
+            with open(logfile, "w", encoding="utf-8", errors="replace") as log:
+                proc = subprocess.Popen(
+                    run.gui_args(exe) + ["--python", str(HERE)],
+                    stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                )
+                t_quit = None
+                deadline = time.monotonic() + 120
+                while proc.poll() is None and time.monotonic() < deadline:
+                    if t_quit is None and MARKER.exists():
+                        t_quit = time.monotonic()
+                    if t_quit is not None and time.monotonic() - t_quit > 30:
+                        break
+                    time.sleep(0.05)
+                alive = proc.poll() is None
+                if alive:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+                proc.wait()
+            out = logfile.read_text(encoding="utf-8", errors="replace")
             dt = None if t_quit is None else time.monotonic() - t_quit
             running = MARKER.exists() and MARKER.read_text().split()[-1] not in ("0", "0.0", "exception")  # prepare was live
             ok = running and t_quit is not None and not alive and proc.returncode == 0 and dt < 8
@@ -107,7 +111,6 @@ def child():
         fixtures.load_addon()
         op_mod = fixtures.addon_module("operators.bulk_download_prepare")
         bp = fixtures.addon_module("utils.bulk_prepare")
-        bpy.utils.register_class(op_mod.PHA_OT_bulk_download_prepare)
         lib_dir = WORK / "quit_lib"
         lib_dir.mkdir(parents=True, exist_ok=True)
         next(l for l in bpy.context.preferences.filepaths.asset_libraries if l.name.lower() == "poly haven").path = str(lib_dir)

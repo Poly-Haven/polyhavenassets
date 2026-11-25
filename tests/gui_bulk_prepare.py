@@ -129,10 +129,6 @@ def scenario():
     bp = fixtures.addon_module("utils.bulk_prepare")
     sc = fixtures.addon_module("utils.sizes_cache")
     progress = fixtures.addon_module("utils.progress")
-    bpy.utils.register_class(op_mod.PHA_OT_bulk_download_prepare)
-    cancel_op = fixtures.addon_module("operators.cancel_download")
-    if not hasattr(bpy.types, "PHA_OT_cancel_download"):
-        bpy.utils.register_class(cancel_op.PHA_OT_cancel_download)
 
     assets = json.loads((BENCH / "asset_list_cache.json").read_text())
     files_cache["__list__"] = (BENCH / "asset_list_cache.json").read_bytes()

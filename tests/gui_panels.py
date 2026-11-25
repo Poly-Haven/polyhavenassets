@@ -22,6 +22,7 @@ import fixtures  # noqa: E402
 
 SHOTS = Path(os.environ.get("PHA_SHOTS_DIR", r"C:\Poly Haven\info\addon_v1.2.4\screenshots"))
 VERSION = f"{bpy.app.version[0]}.{bpy.app.version[1]}"
+PREFIX = os.environ.get("PHA_SHOT_PREFIX", "real_")  # "integrated_" names the shots of a run with the add-on installed
 RESULT = {"passed": 0, "failed": 0}
 state = {}
 
@@ -51,7 +52,7 @@ def biggest(type_=None):
 
 def shot(name, area):
     SHOTS.mkdir(parents=True, exist_ok=True)
-    path = SHOTS / f"real_panel_{name}_{VERSION}.png"
+    path = SHOTS / f"{PREFIX}panel_{name}_{VERSION}.png"
     region = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window(), screen=window().screen, area=area, region=region):
         bpy.ops.screen.screenshot_area(filepath=str(path))
@@ -165,6 +166,8 @@ def part(name, suffix):
     region = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window(), screen=window().screen, area=area, region=region):
         bpy.ops.screen.screenshot_area(filepath=str(PARTS / f"real_panel_{name}_{VERSION}_{suffix}.png"))
+        if PREFIX != "real_" and suffix == "a":  # the top of the editor stands for the panel when the parts are not stitched
+            bpy.ops.screen.screenshot_area(filepath=str(SHOTS / f"{PREFIX}panel_{name}_{VERSION}.png"))
 
 
 def scroll_props(clicks):
@@ -350,6 +353,58 @@ def step_find_brightness():
     log(f"brightness field at {state['brightness_xy']}, UI region {region.x},{region.y} {region.width}x{region.height}")
 
 
+def step_legacy_ops():
+    """The operators that were there before the new panels still work from a real window, called the way the panels call
+    them (through the panel's context pointer, with the 3D view's own area and no context.material or context.world)."""
+    big = state["big"]
+    material = bpy.data.materials[fixtures.TEXTURE]
+    world = bpy.data.worlds[fixtures.HDRI]
+    empty = bpy.data.objects[state["names"]["empty"]]
+    plane = bpy.data.objects[state["names"]["plane"]]
+    region = next(r for r in big.regions if r.type == "WINDOW")
+
+    def over(**members):
+        return bpy.context.temp_override(window=window(), screen=window().screen, area=big, region=region, **members)
+
+    def paths(tree):
+        nodes = list(tree.nodes) + [n for g in tree.nodes if g.type == "GROUP" and g.node_tree for n in g.node_tree.nodes]
+        return [n.image.filepath for n in nodes if getattr(n, "image", None)]
+
+    with over(pha_target_id=material, material=None):
+        bpy.ops.pha.resolution_switch(res="1k", asset_id=fixtures.TEXTURE)
+    check(material["res"] == "1k" and all("_1k." in p for p in paths(material.node_tree)), "resolution switch: texture to 1k")
+    with over(pha_target_id=world, world=None):
+        bpy.ops.pha.resolution_switch(res="1k", asset_id=fixtures.HDRI)
+    check(world["res"] == "1k" and all("_1k." in p for p in paths(world.node_tree)), "resolution switch: HDRI to 1k")
+    for target, members, slug in ((material, {"material": None}, fixtures.TEXTURE), (world, {"world": None}, fixtures.HDRI)):
+        with over(pha_target_id=target, **members):
+            bpy.ops.pha.resolution_switch(res="2k", asset_id=slug)
+    empty["res"] = "1k"  # the scene setup only labelled the model 2k; its files are the 1k ones
+    with over(pha_target_id=empty.instance_collection, pha_target_object=empty, object=None, material=None):
+        bpy.ops.pha.resolution_switch(res="2k", asset_id=fixtures.MODEL_MULTI)
+    check(material["res"] == "2k" and world["res"] == "2k" and empty.instance_collection["res"] == "2k", "resolution switch: texture, HDRI and model to 2k")
+
+    col, lod_empty = fixtures.append_model(fixtures.MODEL_LOD, collection="flower_gazania_LOD0")
+    with over(pha_target_object=lod_empty, object=None):
+        bpy.ops.pha.lod_switch(lod="LOD2")
+    check(lod_empty.instance_collection.name == "flower_gazania_LOD2", "LOD switch: LOD0 to LOD2", lod_empty.instance_collection.name)
+
+    mapping = next(n for n in material.node_tree.nodes if n.type == "MAPPING")
+    mapping.inputs["Scale"].default_value = (7, 7, 7)
+    with over(pha_target_id=material, material=None):
+        check(bpy.ops.pha.tex_scale_fix.poll(), "texture scale fix is offered")
+        bpy.ops.pha.tex_scale_fix()
+    check(tuple(mapping.inputs["Scale"].default_value)[0] != 7, "texture scale fix rewrote the Mapping scale", str(tuple(mapping.inputs["Scale"].default_value)))
+
+    with over(pha_target_id=material, material=None):
+        bpy.ops.pha.tex_displacement_setup("EXEC_DEFAULT", eevee_displacement_method="Modifier", displacement_subdivisions=2)
+    kinds = [m.type for m in plane.modifiers]
+    check("SUBSURF" in kinds and "DISPLACE" in kinds, "displacement setup added its modifiers", str(kinds))
+    plane.modifiers.clear()
+    bpy.data.objects.remove(lod_empty)
+    bpy.ops.ed.undo_push(message="legacy ops done")
+
+
 def finish():
     log(f"SUMMARY {RESULT['passed']} passed, {RESULT['failed']} failed")
     bpy.ops.wm.quit_blender()
@@ -405,6 +460,7 @@ def start():
         (1.0, scroll_item_tab(6)),
         (1.5, snap_item("05b_item_texture")),
         (1.0, scroll_item_tab(-12)),
+        (1.0, step_legacy_ops),
         # Asset browser: nothing active yet, then an asset that is in the file, then one that is not
         (1.0, browser_open),
         (1.5, browser_library),

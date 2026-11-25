@@ -69,7 +69,7 @@ def parent(mode):
             # Blender's output goes to a file: a pipe that nobody reads fills up and freezes Blender
             with open(logfile, "w", encoding="utf-8", errors="replace") as out:
                 proc = subprocess.Popen(
-                    [str(exe), "--factory-startup", "--enable-event-simulate", "--window-geometry", "100", "100", "1500", "900", "--python", str(HERE)],
+                    run.gui_args(exe) + ["--python", str(HERE)],
                     stdout=out, stderr=subprocess.STDOUT, env=env,
                 )
                 t_quit = None
@@ -171,7 +171,7 @@ def screenshot_to(path):
 def shot(name):
     """A real-window screenshot saved for the owner."""
     SHOTS.mkdir(parents=True, exist_ok=True)
-    path = SHOTS / f"real_bulk_{name}_{TAG}.png"
+    path = SHOTS / f"{os.environ.get('PHA_SHOT_PREFIX', 'real_')}bulk_{name}_{TAG}.png"
     screenshot_to(path)
     log(f"INFO screenshot {path.name}")
 
@@ -307,7 +307,6 @@ def setup():
         M[name] = fixtures.addon_module(f"utils.{name}")
     M["op"] = fixtures.addon_module("operators.bulk_download")
     M["prep"] = fixtures.addon_module("operators.bulk_download_prepare")
-    M["op"].register()
     # Count the dialog openings, the reopen/launch timers and the prepare runs
     real_open, real_later, real_run = M["op"].open_dialog, M["op"]._later, M["prep"].run_prepare
 
@@ -397,10 +396,10 @@ def phase_a():
     yield 1.0
 
     # --- The Fetch menu with the new row, opened by clicking the dropdown arrow and hovering the row (its tooltip shows)
-    arrow = (int(os.environ.get("PHA_GUI_ARROW_X", "348")), window().height - int(os.environ.get("PHA_GUI_ARROW_Y", "38")))
+    arrow = (int(os.environ.get("PHA_GUI_ARROW_X", "348" if bpy.app.version < (5, 0) else "401")), window().height - int(os.environ.get("PHA_GUI_ARROW_Y", "38")))
     yield from click(*arrow)
     yield 0.8
-    row = (int(os.environ.get("PHA_GUI_ROW_X", "400")), window().height - int(os.environ.get("PHA_GUI_ROW_Y", "160")))
+    row = (int(os.environ.get("PHA_GUI_ROW_X", "400" if bpy.app.version < (5, 0) else "453")), window().height - int(os.environ.get("PHA_GUI_ROW_Y", "160")))
     mouse(*row)
     yield 0.5
     mouse(row[0] + 2, row[1])
@@ -408,14 +407,11 @@ def phase_a():
     shot("fetch_menu")
     if os.environ.get("PHA_GUI_STOP") == "menu":
         return
-    key("ESC")
-    yield 0.5
-
-    # --- Preparing: the status bar
+    # --- Preparing: the row is clicked, which starts prepare; the status bar shows its progress
     n_before = len(opened)
-    ret = start_prepare()
-    check(ret == {"RUNNING_MODAL"}, "prepare started from the menu's operator", str(ret))
+    yield from click(*row)
     yield 3.0
+    check(len(prepares) == 1 and props().progress_total > 0, "clicking Bulk Download... in the Fetch menu started prepare")
     check(props().progress_total > 0, "status bar progress is up while preparing")
     shot("preparing")
     yield from wait_dialog(n_before + 1)
@@ -695,16 +691,6 @@ def scenario_disable():
     check(props().progress_total > 0 and marker.exists(), "a build is running before the add-on is disabled")
     check(len(slow_children()) > 0, "its background Blender exists", slow_children())
     thread_count = threading_count()
-    mod = sys.modules[fixtures.PACKAGE]
-    original = mod.unregister
-
-    def unregister():
-        # The two lines the add-on's own unregister() gets
-        M["download_stream"].cancel_all()
-        M["op"].unregister()
-        original()
-
-    mod.unregister = unregister
     t0 = time.monotonic()
     addon_utils.disable(fixtures.PACKAGE)
     log(f"INFO disable took {time.monotonic() - t0:.2f}s")
