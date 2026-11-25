@@ -30,8 +30,6 @@ def setup():
     M["banner"] = fixtures.addon_module("ui.bulk_banner")
     M["reset_op"] = fixtures.addon_module("operators.bulk_download_reset")
     M["eph"] = fixtures.addon_module("ephemeral")
-    M["ul"].register()
-    bpy.utils.register_class(M["reset_op"].PHA_OT_bulk_download_reset)
     WORK.mkdir(parents=True, exist_ok=True)
 
 

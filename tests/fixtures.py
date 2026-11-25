@@ -139,6 +139,8 @@ def load_addon():
     import json
 
     for slug in ALL_FIXTURES:
+        if not (asset_dir(slug) / "info.json").exists():  # a test that copied only some fixtures, or none, to a fresh work folder
+            continue
         info = json.loads((asset_dir(slug) / "info.json").read_text())
         for uid in info.get("sponsors", []):
             if isinstance(uid, str):

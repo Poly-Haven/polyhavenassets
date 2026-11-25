@@ -168,6 +168,11 @@ def enable_addon():
 
     if str(fixtures.REPO.parent) not in sys.path:
         sys.path.insert(0, str(fixtures.REPO.parent))
+    if getattr(sys.modules.get(fixtures.PACKAGE), "__addon_enabled__", False):
+        # Enabling again re-imports the add-on: the old copy is disabled first and its unregister() cancels every
+        # download (the test's own `ds` is that old copy)
+        importlib.import_module(fixtures.PACKAGE)
+        return
     addon_utils.enable(fixtures.PACKAGE, default_set=True)
     importlib.import_module(fixtures.PACKAGE)
 

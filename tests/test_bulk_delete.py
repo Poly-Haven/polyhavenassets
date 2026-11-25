@@ -648,8 +648,6 @@ def main():
     fixtures._check_work_dir()
     WORK.mkdir(parents=True, exist_ok=True)
     fixtures.load_addon()
-    ui = fixtures.addon_module("ui.prefs_bulk_delete")
-    ui.register()
     try:
         fixtures.run(
             test_scan_both_layouts,
