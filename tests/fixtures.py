@@ -234,13 +234,22 @@ def select(obj):
 
 class FakeLayout:
     """Stands in for a UILayout and records what a draw function asks of it, so panels can be drawn headless.
-    Every call is appended to `log` as (method, args, kwargs) and returns another FakeLayout on the same log."""
+    Every call is appended to `log` as (method, args, kwargs) and returns another FakeLayout on the same log.
+
+    Context pointers behave as in Blender: a sub-layout inherits the pointers its parent has *when the sub-layout is
+    created*; one set on the parent afterwards does not reach it. `uses` records, for every menu and operator drawn,
+    the pointers that were visible to it: (method, first argument, dict of pointers)."""
 
     closed = set()  # ids of layout panels whose body is None (collapsed), as Blender gives it
 
-    def __init__(self, log=None, headers=None):
+    def __init__(self, log=None, headers=None, pointers=None, uses=None):
         self.log = [] if log is None else log
         self.headers = [] if headers is None else headers  # (idname, FakeLayout) of every layout panel header
+        self.pointers = {} if pointers is None else dict(pointers)  # copied: inherited at creation, not shared
+        self.uses = [] if uses is None else uses
+
+    def _child(self):
+        return FakeLayout(self.log, self.headers, self.pointers, self.uses)
 
     def __getattr__(self, name):
         if name.startswith("__"):
@@ -248,14 +257,18 @@ class FakeLayout:
 
         def call(*args, **kwargs):
             self.log.append((name, args, kwargs))
-            return FakeLayout(self.log, self.headers)
+            if name == "context_pointer_set":
+                self.pointers[args[0]] = args[1]
+            elif name in ("menu", "operator", "operator_menu_enum", "popover"):
+                self.uses.append((name, args[0] if args else None, dict(self.pointers)))
+            return self._child()
 
         def panel(idname, **kwargs):
             """layout.panel() gives (header, body); the header's calls are kept apart from the body's."""
             self.log.append((name, (idname,), kwargs))
-            header = FakeLayout([], self.headers)
+            header = FakeLayout([], self.headers, self.pointers, self.uses)
             self.headers.append((idname, header))
-            return header, None if idname in FakeLayout.closed else FakeLayout(self.log, self.headers)
+            return header, None if idname in FakeLayout.closed else self._child()
 
         return panel if name == "panel" else call
 
