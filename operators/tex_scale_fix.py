@@ -8,6 +8,7 @@ from ..utils.is_ph_asset import is_ph_asset
 from ..utils.tex_users import tex_users
 from ..utils.targets import context_material
 from ..utils import mesh_helpers
+from ..utils.tex_tree import analyse
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +33,9 @@ class PHA_OT_tex_scale_fix(bpy.types.Operator):
 
     def execute(self, context):
         material = context_material(context)
+        if analyse(material).box:
+            self.report({"ERROR"}, "Box mapping is active, which sets its own real-world size. Use Size, or switch to UV.")
+            return {"CANCELLED"}
         objects = set(tex_users(context, material))
 
         # Force object mode, to ensure uv map is up to date

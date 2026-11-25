@@ -28,6 +28,22 @@ ROLES = {
     ROLE_ROUGHNESS: ("PH Roughness", "Roughness (Poly Haven)"),
 }
 
+# Box mapping (WP5, utils/box_mapping.py builds these): the chain that feeds the Mapping node and the bump that
+# stands in for the Normal Map. Same tag key, separate registry: remove_injected() only handles the colour roles.
+ROLE_BOX_COORDS = "box_coords"  # Texture Coordinate (Object) or Geometry (Position)
+ROLE_BOX_TRANSFORM = "box_transform"  # Vector Transform, World -> Object (World Box only)
+ROLE_BOX_SCALE = "box_scale"  # Attribute (Object, "scale")
+ROLE_BOX_MULTIPLY = "box_multiply"  # Vector Math Multiply: coordinates x object scale
+ROLE_BOX_BUMP = "box_bump"  # Bump from the height map
+BOX_ROLES = {
+    ROLE_BOX_COORDS: ("PH Box Coords", "Box Coords (Poly Haven)"),
+    ROLE_BOX_TRANSFORM: ("PH Box Transform", "Box Transform (Poly Haven)"),
+    ROLE_BOX_SCALE: ("PH Box Scale", "Box Scale (Poly Haven)"),
+    ROLE_BOX_MULTIPLY: ("PH Box Multiply", "Box Multiply (Poly Haven)"),
+    ROLE_BOX_BUMP: ("PH Box Bump", "Box Bump (Poly Haven)"),
+}
+ALL_ROLES = {**ROLES, **BOX_ROLES}
+
 # Values remembered on the existing nodes the controls change, so Reset can put them back. Written on first change.
 KEY_LINK_TO = "ph_link_to"  # on a Normal Map / Displacement node we unlinked: "<node name>|<socket identifier>"
 KEY_UV_SCALE = "ph_uv_scale"  # on the Mapping node: its Scale as imported (box mapping reuses this key)
@@ -35,6 +51,11 @@ KEY_UV_ROTATION = "ph_uv_rotation"  # on the Mapping node: its Rotation as impor
 KEY_DEFAULT_SCALE = "ph_default_scale"  # on the Displacement node: its Scale as imported
 KEY_DEFAULT_METHOD = "ph_default_method"  # on the Displacement node: material.displacement_method as imported
 KEY_DEFAULT_STRENGTH = "ph_default_strength"  # on a Normal Map node: its Strength as imported
+KEY_UV_FROM = "ph_uv_from"  # on the Mapping node, in box mode: the output that fed its Vector, "<node name>|<identifier>"
+KEY_PRE_BOX_SCALE = "ph_prebox_scale"  # on the Mapping node, in box mode: its Scale in UV mode
+KEY_PRE_BOX_ROTATION = "ph_prebox_rotation"  # on the Mapping node, in box mode: its Rotation in UV mode
+KEY_PRE_BOX_BLEND = "ph_prebox_blend"  # on an Image node, in box mode: its projection_blend in UV mode
+KEY_PRE_BOX_NORMAL = "ph_prebox_normal"  # on a Normal Map node unlinked for a box mode that has no bump to replace it
 REMEMBERED_KEYS = (
     KEY_LINK_TO,
     KEY_UV_SCALE,
@@ -42,6 +63,11 @@ REMEMBERED_KEYS = (
     KEY_DEFAULT_SCALE,
     KEY_DEFAULT_METHOD,
     KEY_DEFAULT_STRENGTH,
+    KEY_UV_FROM,
+    KEY_PRE_BOX_SCALE,
+    KEY_PRE_BOX_ROTATION,
+    KEY_PRE_BOX_BLEND,
+    KEY_PRE_BOX_NORMAL,
 )
 
 # --- Controls and why they may be unavailable -----------------------------------------------------------------
@@ -55,7 +81,13 @@ BRIGHTNESS = "brightness"
 SATURATION = "saturation"
 TINT = "tint"
 ROUGHNESS = "roughness"
+PROJECTION = "projection"
+SIZE = "size"
+BOX_BLEND = "box_blend"
 CONTROLS = (
+    PROJECTION,
+    SIZE,
+    BOX_BLEND,
     TILING,
     ROTATION,
     SURFACE_MODE,
@@ -66,6 +98,11 @@ CONTROLS = (
     TINT,
     ROUGHNESS,
 )
+
+UV = "UV"  # the values PROJECTION takes
+BOX = "BOX"
+WORLD_BOX = "WORLD_BOX"
+PROJECTIONS = (UV, BOX, WORLD_BOX)
 
 NORMAL = "NORMAL"
 BOTH = "BOTH"
@@ -80,6 +117,9 @@ REASON_NO_NORMAL = "This material has no normal map"
 REASON_NO_DISPLACEMENT = "This material has no displacement map"
 REASON_NO_DETAIL = "This material has no normal or displacement map"
 REASON_HAND_EDITED = "Edited by hand"
+REASON_NO_UV = "Mapping is not fed by UV coordinates"
+REASON_NO_REAL_SCALE = "This material has no real-world size"
+REASON_BOX_NO_HEIGHT = "No height map: box mapping loses normal detail"
 
 
 def socket_by_id(sockets, identifier):
@@ -152,7 +192,7 @@ def find_injected(node_tree, role):
     for node in node_tree.nodes:
         if node.get(TAG) == role:
             return node
-    return node_tree.nodes.get(ROLES[role][0])
+    return node_tree.nodes.get(ALL_ROLES[role][0])
 
 
 def injected_nodes(node_tree):
@@ -163,8 +203,8 @@ def injected_nodes(node_tree):
 def tag(node, role):
     node[TAG] = role
     node[VERSION_KEY] = VERSION
-    node.name = ROLES[role][0]
-    node.label = ROLES[role][1]
+    node.name = ALL_ROLES[role][0]
+    node.label = ALL_ROLES[role][1]
 
 
 def remember(node, key, value):
@@ -186,11 +226,43 @@ def socket_from_string(node_tree, text):
     return next((s for s in node.inputs if s.identifier == identifier), None)
 
 
+def unlink_detail(info, node, target):
+    """Disconnect a Normal Map / Displacement node from what it feeds, remembering where it went. `target` is the
+    socket it must reach (the link may end at a reroute that leads on to it)."""
+    graph = info.graph
+    output = next(s for s in node.outputs if s.enabled)
+    for link in list(graph.links_from(output)):
+        end = link.to_socket
+        reached = graph.destinations(end.node.outputs[0]) if end.node.type == "REROUTE" else [end]
+        if target in reached:
+            remember(node, KEY_LINK_TO, link_to_string(end))
+            graph.node_tree.links.remove(link)
+            return
+
+
+def relink_detail(info, node):
+    socket = socket_from_string(info.graph.node_tree, node.get(KEY_LINK_TO))
+    if socket is None or info.graph.is_linked(socket):
+        return False
+    info.graph.node_tree.links.new(next(s for s in node.outputs if s.enabled), socket)
+    del node[KEY_LINK_TO]
+    return True
+
+
+def real_size(material):
+    """The asset's real size in metres (width, height) from its "Real Scale (mm)" property; None if it has none."""
+    try:
+        width, height = (float(v) / 1000.0 for v in material["Real Scale (mm)"][:2])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (width, height) if width > 0 and height > 0 else None
+
+
 def is_modified(node_tree) -> bool:
     """True if this module has changed anything in the tree (injected nodes or remembered values)."""
     if node_tree is None:
         return False
-    return any(n.get(TAG) in ROLES or any(k in n for k in REMEMBERED_KEYS) for n in node_tree.nodes)
+    return any(n.get(TAG) in ALL_ROLES or any(k in n for k in REMEMBERED_KEYS) for n in node_tree.nodes)
 
 
 # --- Analysis -------------------------------------------------------------------------------------------------
@@ -207,7 +279,9 @@ class TreeInfo:
     mapping: Optional[bpy.types.Node] = None  # the one Mapping node whose output reaches image Vector inputs
     images: list = field(default_factory=list)  # Image Texture nodes downstream of `mapping`
     uv_src: Optional[bpy.types.NodeSocket] = None  # what feeds Mapping.Vector
-    box: bool = False  # some image downstream of the Mapping uses Box projection (WP5)
+    box: bool = False  # some image downstream of the Mapping uses Box projection
+    projection: Optional[str] = None  # UV, BOX or WORLD_BOX; None when unavailable (see reasons[PROJECTION])
+    box_nodes: dict = field(default_factory=dict)  # box role -> tagged node, whether or not it is wired as expected
     normal_maps: list = field(default_factory=list)  # every Normal Map node in the tree
     normal_map: Optional[bpy.types.Node] = None  # the one wired (or remembered as wired) to the BSDF Normal
     normal_linked: bool = False
@@ -332,6 +406,70 @@ def _detail_map(graph, nodes, node_type, target_socket):
     return None, False, False
 
 
+def _box_kind(info):
+    """BOX or WORLD_BOX if the box chain, the images and the bump are wired exactly as box_mapping builds them, else
+    None. Object: Texture Coordinate.Object x scale. World: Geometry.Position -> Vector Transform -> x scale."""
+    graph, nodes = info.graph, info.box_nodes
+    coords, scale, mul = (nodes.get(r) for r in (ROLE_BOX_COORDS, ROLE_BOX_SCALE, ROLE_BOX_MULTIPLY))
+    if coords is None or scale is None or mul is None or any(img.projection != "BOX" for img in info.images):
+        return None
+
+    def fed_by(socket, node, identifier):
+        origin = graph.source(socket)
+        return origin is not None and origin.node == node and origin.identifier == identifier
+
+    if not fed_by(info.mapping.inputs["Vector"], mul, "Vector"):
+        return None
+    if mul.type != "VECT_MATH" or mul.operation != "MULTIPLY" or not fed_by(mul.inputs[1], scale, "Vector"):
+        return None
+    if scale.type != "ATTRIBUTE" or scale.attribute_type != "OBJECT" or scale.attribute_name != "scale":
+        return None
+    transform = nodes.get(ROLE_BOX_TRANSFORM)
+    if transform is None:
+        kind = BOX if coords.type == "TEX_COORD" and fed_by(mul.inputs[0], coords, "Object") else None
+    else:
+        kind = (
+            WORLD_BOX
+            if transform.type == "VECT_TRANSFORM"
+            and (transform.vector_type, transform.convert_from, transform.convert_to) == ("VECTOR", "WORLD", "OBJECT")
+            and coords.type == "NEW_GEOMETRY"
+            and fed_by(mul.inputs[0], transform, "Vector")
+            and fed_by(transform.inputs[0], coords, "Position")
+            else None
+        )
+    bump = nodes.get(ROLE_BOX_BUMP)
+    if kind is not None and bump is not None:
+        height = graph.source(bump.inputs["Height"])
+        if bump.type != "BUMP" or info.disp_image is None or height is None or height.node != info.disp_image:
+            return None
+    return kind
+
+
+def _analyse_projection(info):
+    """Set info.projection (UV, BOX, WORLD_BOX or None) and the reasons of the three box mapping controls."""
+    reasons = info.reasons
+    controls = (PROJECTION, SIZE, BOX_BLEND)
+    if info.mapping is None:
+        reasons.update({c: REASON_NO_MAPPING for c in controls})
+        return
+    nodes = info.box_nodes = {r: n for r in BOX_ROLES if (n := find_injected(info.graph.node_tree, r)) is not None}
+    problem = ""
+    if nodes or KEY_UV_FROM in info.mapping or info.box:
+        info.projection = _box_kind(info)
+        problem = "" if info.projection else REASON_HAND_EDITED
+    else:
+        source = info.uv_src
+        if source is not None and (source.node.type == "UVMAP" or (source.node.type == "TEX_COORD" and source.identifier == "UV")):
+            info.projection = UV
+        else:
+            problem = REASON_NO_UV
+    for control in controls:
+        if problem:
+            reasons[control] = problem
+    if not problem and real_size(info.material) is None:
+        reasons[SIZE] = REASON_NO_REAL_SCALE
+
+
 def analyse(material) -> TreeInfo:
     """Recognise the node tree of `material` and say which controls can be used. Never changes anything."""
     info = TreeInfo(material=material)
@@ -398,13 +536,9 @@ def analyse(material) -> TreeInfo:
     else:
         reasons[TILING] = reasons[ROTATION] = REASON_NO_MAPPING
 
-    # Normal map and displacement
+    # Displacement, then the projection (the bump needs the height image), then the normal map
     info.normal_maps = [n for n in nodes if n.type == "NORMAL_MAP"]
     n_edited = d_edited = False
-    if info.bsdf is not None:
-        info.normal_map, info.normal_linked, n_edited = _detail_map(
-            graph, info.normal_maps, "NORMAL_MAP", info.bsdf.inputs["Normal"]
-        )
     if info.output is not None:
         info.displacement, info.displacement_linked, d_edited = _detail_map(
             graph, nodes, "DISPLACEMENT", info.output.inputs["Displacement"]
@@ -413,6 +547,17 @@ def analyse(material) -> TreeInfo:
         info.disp_image = getattr(graph.source(info.displacement.inputs["Height"]), "node", None)
         if info.disp_image is not None and info.disp_image.type != "TEX_IMAGE":
             info.disp_image = None
+    _analyse_projection(info)
+    if info.bsdf is not None:
+        if info.projection in (BOX, WORLD_BOX):  # the bump stands in for the Normal Map
+            bump = info.box_nodes.get(ROLE_BOX_BUMP)
+            info.normal_map, info.normal_linked, n_edited = _detail_map(
+                graph, [bump] if bump is not None else [], "BUMP", info.bsdf.inputs["Normal"]
+            )
+        else:
+            info.normal_map, info.normal_linked, n_edited = _detail_map(
+                graph, info.normal_maps, "NORMAL_MAP", info.bsdf.inputs["Normal"]
+            )
     if n_edited or d_edited:
         reasons[SURFACE_MODE] = REASON_HAND_EDITED
     elif info.normal_map is None and info.displacement is None:
@@ -421,6 +566,8 @@ def analyse(material) -> TreeInfo:
         reasons[DISPLACEMENT_SCALE] = REASON_NO_DISPLACEMENT
     if not info.normal_maps:
         reasons[NORMAL_STRENGTH] = REASON_NO_NORMAL
+    elif info.projection in (BOX, WORLD_BOX) and ROLE_BOX_BUMP not in info.box_nodes:
+        reasons[NORMAL_STRENGTH] = REASON_BOX_NO_HEIGHT
     return info
 
 

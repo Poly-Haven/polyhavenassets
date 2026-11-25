@@ -12,13 +12,19 @@ operator needs only a Material, or for a model the list of its materials (`Targe
     tex_controls.model_support(materials, "brightness") (materials that have the control, total)
     tex_controls.reset(material) / reset_model(materials)   put everything back, remove injected nodes
 
+Box mapping (projection UV / BOX / WORLD_BOX, size in metres, blend) is box_mapping.py; "projection", "size" and
+"box_blend" are controls like the rest. Size and blend can be set only while the projection is a box one.
+
 Getters never write. Setters add nodes only when the value differs from the control's default and the node is not
 there yet, and do nothing for a control that analyse() reports unavailable. Pure bpy plus tex_tree.
 """
 
+from . import box_mapping
 from . import tex_tree as tree
 from .tex_tree import (
     BOTH,
+    BOX,
+    BOX_BLEND,
     BRIGHTNESS,
     CONTROLS,
     DISPLACEMENT,
@@ -31,15 +37,18 @@ from .tex_tree import (
     KEY_UV_SCALE,
     NORMAL,
     NORMAL_STRENGTH,
+    PROJECTION,
     ROLE_COLOR,
     ROLE_ROUGHNESS,
     ROLE_TINT,
     ROTATION,
     ROUGHNESS,
     SATURATION,
+    SIZE,
     SURFACE_MODE,
     TILING,
     TINT,
+    WORLD_BOX,
     analyse,
 )
 
@@ -54,6 +63,8 @@ LIMITS = {
     ROUGHNESS: (0.0, 4.0),
     NORMAL_STRENGTH: (0.0, 10.0),
     DISPLACEMENT_SCALE: (0.0, 100.0),
+    SIZE: (0.001, 1000.0),
+    BOX_BLEND: (0.0, 1.0),
 }
 EPSILON = 1e-6
 
@@ -68,6 +79,19 @@ def _same(a, b):
 
 
 # --- Getters --------------------------------------------------------------------------------------------------
+
+
+def get_projection(info):
+    return info.projection
+
+
+def get_size(info):
+    """Box size (width in metres): the Mapping's in box mode, the asset's real width in UV mode."""
+    return box_mapping.get_size(info)
+
+
+def get_box_blend(info):
+    return box_mapping.get_blend(info)
 
 
 def get_tiling(info):
@@ -112,6 +136,9 @@ def get_roughness(info):
 
 
 GETTERS = {
+    PROJECTION: get_projection,
+    SIZE: get_size,
+    BOX_BLEND: get_box_blend,
     TILING: get_tiling,
     ROTATION: get_rotation,
     SURFACE_MODE: get_surface_mode,
@@ -125,6 +152,21 @@ GETTERS = {
 
 
 # --- Setters (each takes a fresh analysis, returns True if it changed the tree) -------------------------------
+
+
+def set_projection(info, value):
+    """UV, BOX or WORLD_BOX (see box_mapping). False if it is already that or the value is not one of those."""
+    return box_mapping.set_projection(info, value)
+
+
+def set_size(info, value):
+    """Box size in metres; refused (False) in UV mode, where there are no metres."""
+    return box_mapping.set_size(info, _clamp(SIZE, value))
+
+
+def set_box_blend(info, value):
+    """Blend between the three box projections, 0 (hard seams) to 1; refused (False) in UV mode."""
+    return box_mapping.set_blend(info, _clamp(BOX_BLEND, value))
 
 
 def set_tiling(info, value):
@@ -149,29 +191,6 @@ def set_rotation(info, value):
     return True
 
 
-def _unlink_detail(info, node, target):
-    """Disconnect a Normal Map / Displacement node from what it feeds, remembering where it went. `target` is the
-    socket it must reach (the link may end at a reroute that leads on to it)."""
-    graph = info.graph
-    output = next(s for s in node.outputs if s.enabled)
-    for link in list(graph.links_from(output)):
-        end = link.to_socket
-        reached = graph.destinations(end.node.outputs[0]) if end.node.type == "REROUTE" else [end]
-        if target in reached:
-            tree.remember(node, KEY_LINK_TO, tree.link_to_string(end))
-            graph.node_tree.links.remove(link)
-            return
-
-
-def _relink_detail(info, node):
-    socket = tree.socket_from_string(info.graph.node_tree, node.get(KEY_LINK_TO))
-    if socket is None or info.graph.is_linked(socket):
-        return False
-    info.graph.node_tree.links.new(next(s for s in node.outputs if s.enabled), socket)
-    del node[KEY_LINK_TO]
-    return True
-
-
 def set_surface_mode(info, mode):
     if mode not in info.surface_modes():
         return False
@@ -190,9 +209,9 @@ def set_surface_mode(info, mode):
         if node is None or linked == want:
             continue
         if want:
-            _relink_detail(info, node)
+            tree.relink_detail(info, node)
         else:
-            _unlink_detail(info, node, socket)
+            tree.unlink_detail(info, node, socket)
     if method_change:
         material.displacement_method = "DISPLACEMENT"
     return True
@@ -205,6 +224,7 @@ def set_displacement_scale(info, value):
         return False
     tree.remember(info.displacement, KEY_DEFAULT_SCALE, socket.default_value)
     socket.default_value = value
+    box_mapping.sync_bump(info)
     return True
 
 
@@ -217,6 +237,7 @@ def set_normal_strength(info, value):
             tree.remember(node, KEY_DEFAULT_STRENGTH, socket.default_value)
             socket.default_value = value
             changed = True
+    box_mapping.sync_bump(info)
     return changed
 
 
@@ -282,6 +303,9 @@ def set_roughness(info, value):
 
 
 SETTERS = {
+    PROJECTION: set_projection,
+    SIZE: set_size,
+    BOX_BLEND: set_box_blend,
     TILING: set_tiling,
     ROTATION: set_rotation,
     SURFACE_MODE: set_surface_mode,
@@ -341,14 +365,18 @@ def reset(material) -> bool:
     node_tree = getattr(material, "node_tree", None)
     if node_tree is None or getattr(material, "library", None) is not None:
         return False
-    changed = tree.remove_injected(node_tree) > 0
+    changed = False
+    box = analyse(material)
+    if box.projection in (BOX, WORLD_BOX):  # first: it puts back the normal map, mapping link and projections
+        changed = box_mapping.restore_uv(box)
+    changed |= tree.remove_injected(node_tree) > 0
     info = analyse(material)  # after removal, so colour/roughness reasons do not get in the way
     graph = info.graph
     if graph is None:
         return changed
     for node in list(node_tree.nodes):
         if KEY_LINK_TO in node:
-            changed |= _relink_detail(info, node)
+            changed |= tree.relink_detail(info, node)
     restore = {
         "MAPPING": (("Scale", KEY_UV_SCALE), ("Rotation", KEY_UV_ROTATION)),
         "DISPLACEMENT": (("Scale", KEY_DEFAULT_SCALE),),

@@ -52,10 +52,10 @@ def test_real_model():
     infos = {m.name: t.analyse(m) for m in mats}
     check(len(mats) == 4, "Camera_01 has 4 materials", str([m.name for m in mats]))
     body, lens = infos["Camera_01_body"], infos["Camera_01_lens"]
-    no_disp = {t.DISPLACEMENT_SCALE}
-    check(set(body.reasons) == no_disp, "model body: everything but displacement scale available", str(body.reasons))
+    no_disp = {t.DISPLACEMENT_SCALE, t.SIZE}  # box mapping is for textures: models carry no real size
+    check(set(body.reasons) == no_disp, "model body: everything but displacement scale and box size available", str(body.reasons))
     check(
-        set(lens.reasons) == {t.TILING, t.ROTATION, t.SURFACE_MODE, t.DISPLACEMENT_SCALE, t.NORMAL_STRENGTH},
+        set(lens.reasons) == {t.PROJECTION, t.SIZE, t.BOX_BLEND, t.TILING, t.ROTATION, t.SURFACE_MODE, t.DISPLACEMENT_SCALE, t.NORMAL_STRENGTH},
         "model lens (constants only): colour and roughness controls available",
         str(lens.reasons),
     )
@@ -217,7 +217,7 @@ def survey():
         check(unreadable == 0, "survey: every texture blend opened")
         # The spec's bar: 99% of textures for every control. Displacement scale needs a displacement map, which
         # 868 of 879 textures have (98.7%), so it is reported above but not held to the bar.
-        for control in (t.TILING, t.ROTATION, t.BRIGHTNESS, t.SATURATION, t.TINT, t.ROUGHNESS, t.SURFACE_MODE, t.NORMAL_STRENGTH):
+        for control in (t.PROJECTION, t.SIZE, t.BOX_BLEND, t.TILING, t.ROTATION, t.BRIGHTNESS, t.SATURATION, t.TINT, t.ROUGHNESS, t.SURFACE_MODE, t.NORMAL_STRENGTH):
             pct = 100 * counts[control] / max(materials, 1)
             check(pct >= 99, f"survey: texture coverage {control} >= 99%", f"{pct:.2f}%")
 
