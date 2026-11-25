@@ -37,7 +37,28 @@ def cases():
     empty = next(o for o in bpy.data.objects if o.instance_collection)
     plain = bpy.data.objects["plain_0"]  # looked up here: a lookup by name inside the timed call would scale itself
     real_mat = next(m for m in bpy.data.materials if m.library_weak_reference and "Camera_01" in m.library_weak_reference.filepath)
+    from types import SimpleNamespace
+
+    ctx = SimpleNamespace(
+        area=SimpleNamespace(ui_type="ASSETS"),
+        scene=bpy.context.scene,
+        preferences=bpy.context.preferences,
+        window_manager=bpy.context.window_manager,
+        asset=SimpleNamespace(full_library_path=str(fixtures.asset_dir(fixtures.TEXTURE) / f"{fixtures.TEXTURE}.blend")),
+    )
+    ctx_missing = SimpleNamespace(**{**vars(ctx), "asset": SimpleNamespace(full_library_path=str(fixtures.asset_dir(fixtures.MODEL_LOD) / f"{fixtures.MODEL_LOD}.blend"))})
+    browser = bpy.types.PHA_PT_browser_asset
+
+    def browser_draw(c):
+        layout = fixtures.FakeLayout()
+        browser.draw(SimpleNamespace(layout=layout), c)
+
     return {
+        "item panel (texture)": lambda: draw_panel("PHA_PT_view3d_asset", active_object=plane),
+        "item panel (instance)": lambda: draw_panel("PHA_PT_view3d_asset", active_object=empty),
+        "item panel (plain object, poll)": lambda: draw_panel("PHA_PT_view3d_asset", active_object=plain),
+        "browser panel (in file)": lambda: (browser.poll(ctx), browser_draw(ctx)),
+        "browser panel (not in file)": lambda: (browser.poll(ctx_missing), browser_draw(ctx_missing)),
         "hdri panel": lambda: draw_panel("PHA_PT_asset_hdri", world=world),
         "texture panels": lambda: [
             draw_panel(c, material=material, object=plane) for c in ("PHA_PT_asset_texture_eevee", "PHA_PT_asset_texture_cycles")

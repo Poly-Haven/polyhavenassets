@@ -18,6 +18,8 @@ from . import asset_panel
 from . import PT_asset_hdri
 from . import PT_asset_model
 from . import PT_asset_texture
+from . import PT_view3d_asset
+from . import PT_browser_asset
 from . import PT_sidebar
 from . import MT_resolution_switch
 from . import MT_pull_by_type
@@ -31,6 +33,8 @@ importer.reload(asset_panel)
 importer.reload(PT_asset_hdri)
 importer.reload(PT_asset_model)
 importer.reload(PT_asset_texture)
+importer.reload(PT_view3d_asset)
+importer.reload(PT_browser_asset)
 importer.reload(PT_sidebar)
 importer.reload(MT_resolution_switch)
 importer.reload(MT_pull_by_type)
@@ -43,6 +47,8 @@ classes = [
     PT_asset_model.PHA_PT_asset_model_cycles,
     PT_asset_texture.PHA_PT_asset_texture_eevee,
     PT_asset_texture.PHA_PT_asset_texture_cycles,
+    PT_view3d_asset.PHA_PT_view3d_asset,
+    PT_browser_asset.PHA_PT_browser_asset,
     PT_sidebar.PHA_PT_sidebar,
     MT_resolution_switch.PHA_MT_resolution_switch_hdri,
     MT_resolution_switch.PHA_MT_resolution_switch_texture,

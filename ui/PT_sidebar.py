@@ -90,6 +90,7 @@ class PHA_PT_sidebar(bpy.types.Panel):
     bl_space_type = "FILE_BROWSER"
     bl_region_type = "TOOLS"
     bl_options = {"HIDE_HEADER"}
+    bl_order = 10  # after PHA_PT_browser_asset (0), which comes after Blender's own catalog tree
 
     @classmethod
     def poll(self, context):
