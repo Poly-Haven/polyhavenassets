@@ -136,7 +136,8 @@ def test_model_proxies():
     check(all(close(m.controls.get_value(x, "brightness"), 1.3) for x in materials), "the Collection proxy sets every material")
     check(close(col.pha_model_brightness, 1.3), "the Collection proxy reads it back")
     col.pha_model_tint = (0.4, 0.5, 0.6)
-    check(all(close(m.controls.get_value(x, "tint"), (0.4, 0.5, 0.6)) for x in materials), "tint on every material")
+    linear = tuple(((c + 0.055) / 1.055) ** 2.4 for c in (0.4, 0.5, 0.6))  # the swatch is sRGB, the Mix node's socket linear
+    check(all(close(m.controls.get_value(x, "tint"), linear) for x in materials), "tint on every material (the linear value of the swatch's)")
     materials[2].pha_model_roughness = 0.5
     check(all(close(m.controls.get_value(x, "roughness"), 0.5) for x in materials), "a material's model proxy fans out too (made-real model)")
     check(close(col.pha_model_roughness, 0.5) and close(materials[1].pha_model_saturation, 1.0), "model proxies read back")
