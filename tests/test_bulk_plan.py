@@ -192,7 +192,15 @@ def test_res_keys_and_resolution_mapping():
     r = rr(["1k", "2k", "4k", "8k", "9k", "10k", "12k"], ["16K"])
     check(r.keys == ["12k"] and r.capped, "16K on an asset with odd keys takes the highest below it", str(r))
     r = rr(["1k", "2k", "4k", "8k", "20k"], ["16K"])
-    check(r.keys == ["8k"] and r.capped, "16K does not jump up to 20k", str(r))
+    check(r.keys == ["8k"] and r.substituted and not r.capped, "16K does not jump up to 20k, and is not '(max)' as 20k exists", str(r))
+    r = rr(["1k", "2k", "4k", "8k", "12k"], ["16K"])
+    check(r.keys == ["12k"] and r.capped and r.substituted, "16K on a 12k-max asset is capped: the maximum was taken", str(r))
+    r = rr(a8, ["4K"])
+    check(not r.capped and not r.substituted, "an exact choice is neither capped nor substituted")
+    r = rr(a8, ["HIGHEST"], cap=False)
+    check(r.keys == ["8k"] and not r.capped, "Highest in delete mode is the asset's largest key", str(r))
+    r = rr(["1k"], ["HIGHEST"], cap=False)
+    check(r.keys == [], "Highest in delete mode never reaches 1K")
     r = rr(["1k", "2k", "4k", "8k", "16k", "20k", "24k"], [bp.ABOVE_16K])
     check(r.keys == ["20k", "24k"], "ABOVE_16K is every key above 16k", str(r))
     r = rr(a8, [bp.ABOVE_16K])
@@ -480,6 +488,150 @@ def test_plan_delete_protects_base_files_even_if_listed_twice():
     check(p.bytes == 0, "an HDRI resolution that points at the 1K file frees nothing")
 
 
+def _mk_junction(link, target):
+    """A directory junction (no admin rights needed on Windows) or a symlink elsewhere; False if neither works."""
+    import subprocess
+
+    try:
+        if os.name == "nt":
+            r = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
+            return r.returncode == 0 and Path(link).exists()
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+def test_unsafe_names():
+    """File names from a shared or corrupt info.json / sizes cache cannot reach outside the asset folder."""
+    d = workdir("unsafe")
+    lib = d / "lib"
+    victim = lib / "other" / "textures" / "other_diff_4k.jpg"
+    write(victim, 5)
+    outside = d / "victim.txt"
+    write(outside, 5)
+    abs_name = str(outside).replace("\\", "/")
+    f = tex_files("rock", 4)
+    folder = lib / "rock"
+    build_asset(folder, "rock", 1, f, files_hash="H")
+    write(folder / "textures/rock_diff_4k.jpg", 40)
+    write(folder / "notes.txt", 3)  # the user's own file
+    write(folder / "textures/my_reference.png", 3)
+    bad_names = [
+        "../other/textures/other_diff_4k.jpg",
+        "textures/../../other/textures/other_diff_4k.jpg",
+        abs_name,
+        "/etc/passwd",
+        "textures\\rock_diff_1k.jpg",
+        "textures//rock_diff_1k.jpg",
+        "textures/./rock_diff_1k.jpg",
+        "./rock.blend",
+        "rock.blend.",
+        "rock.blend ",
+        "info.json:stream",
+        "C:rock.blend",
+        "notes.txt/",
+        ".",
+        "..",
+    ]
+    for bad in bad_names + [""]:
+        check(bp.safe_rel(bad) is None, f"safe_rel rejects {bad!r}")
+    for good in ("rock.blend", "textures/rock_diff_4k.jpg", "sky_16k.hdr", "a/b/c.png"):
+        check(bp.safe_rel(good) == good, f"safe_rel accepts {good!r}")
+    check(bp.safe_rel(None) is None and bp.safe_rel(5) is None, "safe_rel rejects non-strings")
+
+    for res in ("2k", "4k"):
+        inc = f["blend"][res]["blend"]["include"]
+        for bad in bad_names:
+            inc[bad] = {"size": 5, "md5": "m", "url": "u"}
+    f["blend"]["1k"]["blend"]["include"]["textures//rock_diff_1k.jpg"] = {"size": 10, "md5": "m", "url": "u"}
+    n = bp.normalize_files(f, 1, "rock")
+    check(isinstance(n, dict) and n.unsafe == len(bad_names) * 2 + 1, "normalize_files drops and counts unsafe names", str(n.unsafe))
+    check(all(bp.safe_rel(s.rel) for k in n for s in n[k]), "no unsafe name survives normalize_files")
+    check(sorted(s.rel for s in n["4k"]) == sorted(f"textures/rock_{x}_4k.jpg" for x in ("diff", "rough")), "the good files of the asset remain")
+    check(len(n["1k"]) == 3, "1K base keeps its good files")
+    c = bp.res_files_from_cache({"2k": [["../x.jpg", 1], ["ok_2k.jpg", 2], ["C:/y", 3], ["bad"]], "4k": []})
+    check([s.rel for s in c["2k"]] == ["ok_2k.jpg"] and c.unsafe == 3, "the cache reader drops unsafe and malformed rows", str((c, c.unsafe)))
+
+    # The planners, also given the hostile names as hand-made specs (bypassing normalize_files)
+    e = bp.Entry("rock", 1, n, "H")
+    hostile = bp.Entry(
+        "rock",
+        1,
+        {
+            "1k": list(n["1k"]),
+            "2k": [bp.FileSpec(b, 5, res="2k") for b in bad_names] + [bp.FileSpec("textures/rock_diff_2k.jpg", 20, res="2k")],
+            "4k": [s for s in n["4k"]],
+        },
+        "H",
+    )
+    write(folder / "textures/rock_diff_2k.jpg", 20)
+    for ent in (e, hostile):
+        p = bp.plan_delete([ent], ["2K", "4K"], lib)
+        got = sorted(str(Path(x.path).relative_to(folder)).replace("\\", "/") for x in p.assets[0].files)
+        want = ["textures/rock_diff_2k.jpg", "textures/rock_diff_4k.jpg"]
+        check(got == want, "delete lists only the asset's own resolution files", str(got))
+        check(victim.exists() and outside.exists(), "nothing outside the folder is ever listed")
+        check(not any(Path(x.path).name in ("notes.txt", "my_reference.png") for x in p.assets[0].files), "the user's own files are never listed")
+    p = bp.plan_delete([hostile], ["2K"], lib)
+    check(p.unsafe_count == len(bad_names), "plan_delete counts what it refused", str(p.unsafe_count))
+    p = bp.plan_download([hostile], ["2K"], lib)
+    check(all(Path(x.path).resolve().is_relative_to(folder.resolve()) for a in p.assets for x in a.files), "plan_download only writes inside the folder")
+    check(p.unsafe_count == len(bad_names), "plan_download counts what it refused", str(p.unsafe_count))
+    p = bp.plan_download([e], ["2K"], lib)
+    check(p.unsafe_count == n.unsafe, "the unsafe count of the file list flows into the plan", str(p.unsafe_count))
+
+    # Protected files under a different spelling (case) are still protected
+    f3 = tex_files("rock", 4)
+    inc = f3["blend"]["2k"]["blend"]["include"]
+    inc["TEXTURES/ROCK_DIFF_1K.JPG"] = {"size": 10, "md5": "m", "url": "u"}
+    inc["Rock.BLEND"] = {"size": 1000, "md5": "m", "url": "u"}
+    inc["INFO.JSON"] = {"size": 1, "md5": "m", "url": "u"}
+    p = bp.plan_delete([entry("rock", 1, f3, "H")], ["2K"], lib)
+    names = {Path(x.path).name.lower() for x in p.assets[0].files}
+    check(names <= {"rock_diff_2k.jpg", "rock_rough_2k.jpg"}, "protection ignores case", str(names))
+    check((folder / "info.json").exists() and (folder / "rock.blend").exists(), "planning touched nothing")
+
+    # A junction (or symlink) leading out of the asset folder
+    d2 = workdir("unsafe_link")
+    lib2 = d2 / "lib"
+    f2 = tex_files("rock", 4)
+    folder2 = lib2 / "rock"
+    build_asset(folder2, "rock", 1, f2, files_hash="H")
+    away = d2 / "away"
+    write(away / "rock_diff_2k.jpg", 21)  # (a wrong size, so a download would want to replace it)
+    write(away / "rock_rough_2k.jpg", 41)
+    shutil.rmtree(folder2 / "textures")
+    if not _mk_junction(folder2 / "textures", away):
+        return skip("junction pointing out of the asset folder", "could not create a junction or symlink here")
+    e3 = entry("rock", 1, f2, "H")
+    p = bp.plan_delete([e3], ["2K"], lib2)
+    check(p.bytes == 0 and p.file_count == 0 and p.unsafe_count > 0, "delete refuses files reached through a junction out of the folder", f"{p.bytes} {p.unsafe_count}")
+    p = bp.plan_download([e3], ["2K"], lib2)
+    check(p.file_count == 0 and p.unsafe_count > 0, "download refuses to write through a junction out of the folder", f"{p.file_count} {p.unsafe_count}")
+    check((away / "rock_diff_2k.jpg").exists(), "the files behind the junction are untouched")
+    os.rmdir(folder2 / "textures")  # removes the junction only
+
+
+def test_file_link_out_of_folder():
+    d = workdir("unsafe_filelink")
+    lib = d / "lib"
+    f = tex_files("rock", 4)
+    folder = lib / "rock"
+    build_asset(folder, "rock", 1, f, files_hash="H")
+    target = d / "precious.jpg"
+    write(target, 20)
+    try:
+        os.symlink(target, folder / "textures" / "rock_diff_2k.jpg")
+    except (OSError, NotImplementedError):
+        return skip("file symlink out of the asset folder", "symlinks need privileges here")
+    p = bp.plan_delete([entry("rock", 1, f, "H")], ["2K"], lib)
+    check(not p.assets[0].files and p.unsafe_count == 1, "a file symlink pointing out of the folder is not listed")
+    p = bp.plan_download([entry("rock", 1, f, "H")], ["2K"], lib)
+    got = [Path(x.path).name for x in p.assets[0].files]
+    check("rock_diff_2k.jpg" not in got, "and is not written through either", str(got))
+
+
 # --- Disk space -----------------------------------------------------------------------------------------------
 
 
@@ -627,6 +779,7 @@ def test_whole_library_totals():
         got = per_type(list(choice))
         ok = all(abs(got[t] - w) < 0.15 for t, w in zip((0, 1, 2), want))
         check(ok, f"whole library at {choice[0]}: {tuple(round(got[t], 1) for t in (0, 1, 2))} vs spec {want}", str(got))
+    check(all(getattr(e.res_files, "unsafe", 0) == 0 for e in entries), "no real file name of the 2,393 assets is rejected as unsafe")
     t0 = time.perf_counter()
     bp.plan_download(entries, ["2K", "4K"], empty)
     t_plan = time.perf_counter() - t0
@@ -648,6 +801,8 @@ run(
     test_plan_download_unfetched_and_new_assets,
     test_plan_delete,
     test_plan_delete_protects_base_files_even_if_listed_twice,
+    test_unsafe_names,
+    test_file_link_out_of_folder,
     test_space_and_format,
     test_filters_and_sort,
     test_catalog_match,
