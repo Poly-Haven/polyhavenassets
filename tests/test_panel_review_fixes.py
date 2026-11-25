@@ -192,6 +192,36 @@ def test_lod_switch_without_an_instance():
     check(message is not None and "Traceback" not in message, "LOD switch with no instance refuses with a message, not a traceback", str(message))
 
 
+# 7. Fix Texture Scale remembers the imported scale -------------------------------------------------------------
+
+
+def test_scale_fix_can_be_reset():
+    setup()
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    fixtures.select(plane)
+    plane.scale = (3, 3, 3)
+    bpy.ops.object.transform_apply(scale=True)
+    mapping = next(n for n in mat.node_tree.nodes if n.type == "MAPPING")
+    imported = tuple(mapping.inputs["Scale"].default_value)
+    target = state["targets"].resolve_material(bpy.context, mat)
+    check(state["sections"].is_default(target, "MAPPING"), "the Mapping section starts at its defaults")
+    with bpy.context.temp_override(pha_target_id=mat):
+        bpy.ops.pha.tex_scale_fix()
+    fixed = tuple(mapping.inputs["Scale"].default_value)
+    check(fixed != imported, "Fix Texture Scale changed the Mapping scale", str(fixed))
+    check(not state["sections"].is_default(target, "MAPPING"), "the Mapping reset is available after Fix Texture Scale")
+    state["sections"].reset(target, "MAPPING")
+    check(tuple(mapping.inputs["Scale"].default_value) == imported, "Mapping reset restores the imported scale", str(tuple(mapping.inputs["Scale"].default_value)))
+    check(state["sections"].is_default(target, "MAPPING"), "and the section is at its defaults again")
+    with bpy.context.temp_override(pha_target_id=mat):  # fix, tile, fix again: still back to the imported scale
+        bpy.ops.pha.tex_scale_fix()
+        mat.pha_tiling = 2.0
+        bpy.ops.pha.tex_scale_fix()
+    state["sections"].reset(target, "MAPPING")
+    check(tuple(mapping.inputs["Scale"].default_value) == imported, "after fix, tiling and fix again, reset still restores the imported scale")
+
+
 if __name__ == "__main__":
     fixtures.run(
         test_fake_layout_inherits_at_creation,
@@ -202,4 +232,5 @@ if __name__ == "__main__":
         test_scale_fix_with_no_active_object,
         test_scale_fix_with_no_user_leaves_the_mapping_alone,
         test_lod_switch_without_an_instance,
+        test_scale_fix_can_be_reset,
     )

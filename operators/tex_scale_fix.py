@@ -8,7 +8,7 @@ from ..utils.is_ph_asset import is_ph_asset
 from ..utils.tex_users import tex_users
 from ..utils.targets import context_material
 from ..utils import mesh_helpers
-from ..utils.tex_tree import analyse
+from ..utils.tex_tree import KEY_UV_SCALE, analyse, remember
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +97,7 @@ class PHA_OT_tex_scale_fix(bpy.types.Operator):
         # Scale texture using multiplier
         for node in material.node_tree.nodes:
             if node.type == "MAPPING":
+                remember(node, KEY_UV_SCALE, tuple(node.inputs["Scale"].default_value))  # so Reset restores the imported scale
                 node.inputs["Scale"].default_value.x = multiplier * sqrt_aspect_ratio
                 node.inputs["Scale"].default_value.y = multiplier / sqrt_aspect_ratio
         for obj in objects:
