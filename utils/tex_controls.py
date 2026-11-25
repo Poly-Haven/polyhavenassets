@@ -19,6 +19,8 @@ Getters never write. Setters add nodes only when the value differs from the cont
 there yet, and do nothing for a control that analyse() reports unavailable. Pure bpy plus tex_tree.
 """
 
+import bpy
+
 from . import box_mapping
 from . import tex_tree as tree
 from .tex_tree import (
@@ -191,14 +193,30 @@ def set_rotation(info, value):
     return True
 
 
+def _displaced_by_modifier(info):
+    """True if a Displace modifier on an object using this material is driven by the material's height image (what
+    Set Up Displacement adds, with the material set to BUMP): the geometry is displaced already."""
+    image = getattr(info.disp_image, "image", None)
+    if image is None:
+        return False
+    for obj in bpy.data.objects:
+        if obj.type != "MESH" or not any(slot.material == info.material for slot in obj.material_slots):
+            continue
+        if any(m.type == "DISPLACE" and m.texture is not None and m.texture.image == image for m in obj.modifiers):
+            return True
+    return False
+
+
 def set_surface_mode(info, mode):
-    if mode not in info.surface_modes():
+    """Choose NORMAL, BOTH or DISPLACEMENT. Nothing happens when the material is in that mode already. Moving to a mode
+    with displacement sets the material's displacement method to DISPLACEMENT, unless it is DISPLACEMENT already or a
+    modifier displaces the mesh from the height image (it stays as Set Up Displacement left it, BUMP, so the surface is not
+    displaced twice). NORMAL never touches the method."""
+    if mode not in info.surface_modes() or info.surface_mode() == mode:
         return False
     want_normal, want_disp = mode in (NORMAL, BOTH), mode in (DISPLACEMENT, BOTH)
     material, disp = info.material, info.displacement
-    method_change = want_disp and disp is not None and material.displacement_method != "DISPLACEMENT"
-    if info.surface_mode() == mode and not method_change:
-        return False
+    method_change = want_disp and disp is not None and material.displacement_method != "DISPLACEMENT" and not _displaced_by_modifier(info)
     if disp is not None:  # remember how it was imported, so Reset can restore it
         tree.remember(disp, KEY_DEFAULT_METHOD, material.displacement_method)
         tree.remember(disp, KEY_DEFAULT_SCALE, disp.inputs["Scale"].default_value)

@@ -172,10 +172,13 @@ def test_surface_modes():
     c.reset(material)
     check(helpers.snapshot(material) == before, "reset after mode changes restores the tree exactly")
 
-    # BUMP materials are normalised to DISPLACEMENT when a displacement mode is chosen, and reset restores BUMP
+    # BUMP materials are normalised to DISPLACEMENT when a displacement mode is chosen (a change of mode, not a click on the
+    # mode the material is in already), and reset restores BUMP
     material.displacement_method = "BUMP"
     before = helpers.snapshot(material)
-    check(c.set_value(material, t.SURFACE_MODE, t.BOTH) and material.displacement_method == "DISPLACEMENT", "BOTH on a BUMP material sets DISPLACEMENT")
+    check(not c.set_value(material, t.SURFACE_MODE, t.BOTH) and material.displacement_method == "BUMP", "BOTH again on a BOTH material does nothing")
+    c.set_value(material, t.SURFACE_MODE, t.NORMAL)
+    check(c.set_value(material, t.SURFACE_MODE, t.BOTH) and material.displacement_method == "DISPLACEMENT", "BOTH from NORMAL on a BUMP material sets DISPLACEMENT")
     c.reset(material)
     check(material.displacement_method == "BUMP" and helpers.snapshot(material) == before, "reset restores the displacement method")
     material.displacement_method = "BOTH"

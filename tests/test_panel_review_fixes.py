@@ -88,5 +88,63 @@ def test_pointer_reaches_menus_in_every_location():
                   f"{name}: {location} draws reset buttons")
 
 
+# 2. Surface mode: no double displacement -----------------------------------------------------------------------
+
+
+def textures_with_modifier_setup():
+    """A texture in a scene with a plane, set up with Set Up Displacement > Static (material BUMP + a Displace modifier)."""
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    fixtures.select(plane)
+    bpy.context.scene.render.engine = "CYCLES"
+    with bpy.context.temp_override(pha_target_id=mat):
+        bpy.ops.pha.tex_displacement_setup("EXEC_DEFAULT", displacement_method="Static", displacement_subdivisions=2)
+    return mat, plane
+
+
+def test_surface_mode_same_mode_and_modifier():
+    setup()
+    mat, plane = textures_with_modifier_setup()
+    check(mat.displacement_method == "BUMP" and "DISPLACE" in [m.type for m in plane.modifiers], "setup left BUMP and a Displace modifier")
+    check(mat.pha_surface_mode == "BOTH", "the material is in Both")
+    mat.pha_surface_mode = "BOTH"
+    check(mat.displacement_method == "BUMP", "clicking the selected Both leaves BUMP", mat.displacement_method)
+    for mode in ("NORMAL", "BOTH", "DISPLACEMENT", "BOTH"):
+        mat.pha_surface_mode = mode
+        check(mat.displacement_method == "BUMP", f"switching to {mode} with a modifier leaves BUMP", mat.displacement_method)
+    check(mat.pha_surface_mode == "BOTH", "the mode itself still changes")
+    state["sections"].reset(state["targets"].resolve_material(bpy.context, mat), "SURFACE")
+    check(mat.displacement_method == "BUMP", "reset keeps the method the setup chose")
+
+
+def test_surface_mode_modifier_from_another_texture_does_not_count():
+    setup()
+    mat, plane = textures_with_modifier_setup()
+    mod = next(m for m in plane.modifiers if m.type == "DISPLACE")
+    mod.texture = bpy.data.textures.new("other", "IMAGE")  # not driven by this material's height image
+    mat.pha_surface_mode = "NORMAL"
+    mat.pha_surface_mode = "BOTH"
+    check(mat.displacement_method == "DISPLACEMENT", "a Displace modifier on another texture does not hold BUMP", mat.displacement_method)
+
+
+def test_surface_mode_without_modifier():
+    setup()
+    fixtures.new_scene()
+    mat, plane = fixtures.append_texture()
+    mat.displacement_method = "BUMP"
+    mat.pha_surface_mode = "BOTH"
+    check(mat.displacement_method == "BUMP", "clicking the selected Both on a plain BUMP material does nothing")
+    mat.pha_surface_mode = "NORMAL"
+    check(mat.displacement_method == "BUMP", "Normal leaves the method")
+    mat.pha_surface_mode = "BOTH"
+    check(mat.displacement_method == "DISPLACEMENT", "a real change to Both still sets DISPLACEMENT")
+
+
 if __name__ == "__main__":
-    fixtures.run(test_fake_layout_inherits_at_creation, test_pointer_reaches_menus_in_every_location)
+    fixtures.run(
+        test_fake_layout_inherits_at_creation,
+        test_pointer_reaches_menus_in_every_location,
+        test_surface_mode_same_mode_and_modifier,
+        test_surface_mode_modifier_from_another_texture_does_not_count,
+        test_surface_mode_without_modifier,
+    )
