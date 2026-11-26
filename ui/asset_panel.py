@@ -98,6 +98,7 @@ def _layout_style(layout, location):
 
 
 def _info_line(layout, text):
+    layout.separator()
     row = layout.row()
     row.enabled = False
     row.label(text=text, icon="INFO")
@@ -309,13 +310,13 @@ def draw_model_sections(layout, context, target, location):
     if location == PROPERTIES or target.instance is not None:
         layout.operator("object.duplicates_make_real", text="Edit Asset", icon="GREASEPENCIL")
     summary = sections.model_summary(target)
+    draw_adjust_section(layout, target, None, location, summary)
     if summary.total > 1:
         supported = max(summary.support.values())
         if supported == summary.total:
             _info_line(layout, f"Applies to all {summary.total} materials")
         else:
             _info_line(layout, f"Applies to {supported} of {summary.total} materials")
-    draw_adjust_section(layout, target, None, location, summary)
 
 
 def draw_info_section(layout, context, target, location):
