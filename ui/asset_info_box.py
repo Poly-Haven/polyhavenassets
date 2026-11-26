@@ -58,7 +58,7 @@ def draw(self, context, layout, asset_id):
         row.alignment = "LEFT"
         row.label(text=f"GPS: {gps[0]:.6f}, {gps[1]:.6f}")
         row.operator("wm.url_open", text="", icon="LINKED", emboss=False).url = (
-            f"https://www.openstreetmap.org/?mlat={gps[0]}&mlon={gps[1]}&zoom=14#map=13/{gps[0]}/{gps[1]}"
+            f"https://polyhaven.com/map?asset={asset_id}"
         )
 
     col.separator()
