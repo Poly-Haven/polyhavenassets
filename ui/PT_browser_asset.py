@@ -7,10 +7,9 @@ TYPE_NAMES = {targets.HDRI: "HDRI", targets.TEXTURE: "Texture", targets.MODEL: "
 
 
 def draw_title(layout, context, target):
-    """Boxed title row: the asset and, once it is in this file, its resolution menu (else its type, greyed out)."""
-    box = layout.box()
-    targets.set_target_context(box, target)  # before the rows exist: a sub-layout inherits pointers only when it is created
-    row = box.row()
+    """Title row: the asset and, once it is in this file, its resolution menu (else its type, greyed out)."""
+    targets.set_target_context(layout, target)  # before the rows exist: a sub-layout inherits pointers only when it is created
+    row = layout.row()
     row.label(text=target.asset_id, icon_value=get_icons()["polyhaven"].icon_id)
     sub = row.row()
     sub.alignment = "RIGHT"
@@ -39,8 +38,9 @@ class PHA_PT_browser_asset(bpy.types.Panel):
         target = targets.resolve_asset_in_file(context)
         if target is None:
             return
-        draw_title(self.layout, context, target)
+        box = self.layout.box()
+        draw_title(box, context, target)
         if target.id is None:
-            asset_panel.draw_info_section(self.layout, context, target, asset_panel.ASSET_BROWSER)
+            asset_panel.draw_info_section(box, context, target, asset_panel.ASSET_BROWSER)
         else:
-            asset_panel.draw_asset_panel(self.layout, context, target, asset_panel.ASSET_BROWSER)
+            asset_panel.draw_asset_panel(box, context, target, asset_panel.ASSET_BROWSER)
