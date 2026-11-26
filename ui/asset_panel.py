@@ -56,11 +56,11 @@ def resolution_menu(target):
 
 
 def draw_asset_header(layout, context, target):
-    """PH icon, "Asset: <slug>", and on the right the LOD and resolution menus, or the download progress."""
+    """PH icon, slug, and on the right the LOD and resolution menus, or the download progress."""
     targets.set_target_context(layout, target)
     icons = get_icons()
     row = layout.row()
-    row.label(text=f"Asset: {target.asset_id}", icon_value=icons["polyhaven"].icon_id)
+    row.label(text=target.asset_id, icon_value=icons["polyhaven"].icon_id)
     sub = row.row(align=True)
     sub.alignment = "RIGHT"
     if context.window_manager.pha_props.progress_total != 0:
