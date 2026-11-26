@@ -6,6 +6,7 @@ from .. import icons
 from ..utils.dpi_factor import dpi_factor
 from ..utils.blender_support import draw_unsupported_warning
 from ..utils.early_access import early_access
+from ..utils import support_box
 from .. import addon_updater_ops
 
 log = logging.getLogger(__name__)
@@ -130,35 +131,33 @@ class PHA_PT_sidebar(bpy.types.Panel):
                 )
             layout.separator()
 
-        if not early_access:  # We don't need to nag existing supporters :)
+        if not early_access and not support_box.is_hidden():  # We don't need to nag existing supporters :)
             i = icons.get_icons()
             col = layout.column()
             sidebar_width = 10000
             for region in context.area.regions:
                 if region.type == "TOOLS":
                     sidebar_width = region.width / dpi_factor()
+            paragraph(
+                "Everything in this library is free and CC0, funded mostly by our patrons on Patreon.",
+                sidebar_width,
+                col,
+            )
+            paragraph(
+                (
+                    "When we reach 5,000 patrons we'll stop selling this add-on and make it free for everyone. "
+                    "If it saves you time, you can help us get there :)"
+                ),
+                sidebar_width,
+                col,
+            )
+            col.separator()
             row = col.row()
-            row.alignment = "CENTER"
             row.scale_y = 1.5
-            row.operator("wm.url_open", text="Support us!", icon_value=i["heart"].icon_id).url = (
+            row.operator("wm.url_open", text="Support us on Patreon", icon_value=i["heart"].icon_id).url = (
                 "https://www.patreon.com/polyhaven/overview"
             )
-            paragraph(
-                (
-                    "You might have downloaded this add-on for free, but Poly Haven needs funds to continue "
-                    "creating assets for you :)"
-                ),
-                sidebar_width,
-                col,
-            )
-            paragraph(
-                (
-                    "Please support our work by purchasing this add-on on "
-                    "Superhive or by supporting us on Patreon."
-                ),
-                sidebar_width,
-                col,
-            )
+            col.operator("pha.hide_support_box", text="Already a patron? Hide this")
             col.separator()
 
         addon_updater_ops.update_notice_box_ui(self, context)
