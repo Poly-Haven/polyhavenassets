@@ -3,7 +3,7 @@ import logging
 import requests
 import time
 import threading
-from ..constants import REQ_HEADERS
+from ..constants import REQ_HEADERS, patreon_url
 from .. import icons
 from ..utils.get_asset_info import get_asset_info
 from .. import __package__ as base_package
@@ -64,7 +64,7 @@ def draw(self, context, layout, asset_id):
     row.alignment = "CENTER"
     row.label(text="", icon_value=i["heart"].icon_id)
     row.label(text="Sponsored by:")
-    row.operator("wm.url_open", text="", icon="QUESTION").url = "https://www.patreon.com/polyhaven/overview"
+    row.operator("wm.url_open", text="", icon="QUESTION").url = patreon_url("sponsor-help")
     if "sponsors" not in info or not info["sponsors"]:
         row = col.row()
         row.alignment = "CENTER"
@@ -89,6 +89,4 @@ def draw(self, context, layout, asset_id):
 
     row = layout.row()
     row.operator("wm.url_open", text="View on polyhaven.com", icon="URL").url = f"https://polyhaven.com/a/{asset_id}"
-    row.operator("wm.url_open", text="Support us!", icon_value=i["patreon"].icon_id).url = (
-        "https://www.patreon.com/polyhaven/overview"
-    )
+    row.operator("wm.url_open", text="Support us!", icon_value=i["patreon"].icon_id).url = patreon_url("asset-info")

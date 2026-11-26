@@ -3,6 +3,7 @@ import textwrap
 import logging
 from .. import ephemeral
 from .. import icons
+from ..constants import patreon_url
 from ..utils.dpi_factor import dpi_factor
 from ..utils.blender_support import draw_unsupported_warning
 from ..utils.early_access import early_access
@@ -155,7 +156,7 @@ class PHA_PT_sidebar(bpy.types.Panel):
             row = col.row()
             row.scale_y = 1.5
             row.operator("wm.url_open", text="Support us on Patreon", icon_value=i["heart"].icon_id).url = (
-                "https://www.patreon.com/polyhaven/overview"
+                patreon_url("sidebar")
             )
             col.operator("pha.hide_support_box", text="Already a patron? Hide this")
             col.separator()

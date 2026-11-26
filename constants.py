@@ -7,6 +7,14 @@ import sys
 # Base URL for api.polyhaven.com. Overridable so the news feature can be tested
 # against a local api before release (other legacy endpoints remain hardcoded).
 API_URL = "https://api.polyhaven.com"
+PATREON_URL = "https://www.patreon.com/polyhaven/overview"
+
+
+def patreon_url(surface):
+    """The Patreon page, tagged with the part of the add-on the click came from."""
+    return f"{PATREON_URL}?utm_source=blender-addon&utm_content={surface}"
+
+
 DATA_DIR = os.path.join(
     os.path.abspath(os.path.join(bpy.utils.resource_path("USER"), "..")),
     "data",

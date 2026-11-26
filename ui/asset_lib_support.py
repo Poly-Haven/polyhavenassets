@@ -1,4 +1,5 @@
 from .. import icons
+from ..constants import patreon_url
 
 
 def ui(self, context):
@@ -14,4 +15,4 @@ def ui(self, context):
     i = icons.get_icons()
     row.operator(
         "wm.url_open", text="Support us!", icon_value=i["polyhaven"].icon_id
-    ).url = "https://www.patreon.com/polyhaven/overview"
+    ).url = patreon_url("asset-metadata")
