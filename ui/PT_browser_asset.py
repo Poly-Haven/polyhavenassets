@@ -8,7 +8,9 @@ TYPE_NAMES = {targets.HDRI: "HDRI", targets.TEXTURE: "Texture", targets.MODEL: "
 
 def draw_title(layout, context, target):
     """Title row: the asset and, once it is in this file, its resolution menu (else its type, greyed out)."""
-    targets.set_target_context(layout, target)  # before the rows exist: a sub-layout inherits pointers only when it is created
+    targets.set_target_context(
+        layout, target
+    )  # before the rows exist: a sub-layout inherits pointers only when it is created
     row = layout.row()
     row.label(text=target.asset_id, icon_value=get_icons()["polyhaven"].icon_id)
     sub = row.row()

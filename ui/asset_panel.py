@@ -26,7 +26,7 @@ ASSET_BROWSER = "ASSET_BROWSER"
 
 
 def lod_suffix(target):
-    """"LOD0", "LOD1", ... for a model collection that has levels of detail, else None."""
+    """ "LOD0", "LOD1", ... for a model collection that has levels of detail, else None."""
     if target.kind != MODEL or target.instance is None or target.id is None:
         return None
     ref = target.id.library_weak_reference
@@ -276,7 +276,9 @@ def draw_adjust_section(layout, target, info, location, summary=None):
         return control, lambda col: col.prop(owner, prefix + name, slider=True)
 
     def tint(col):
-        if location == ASSET_BROWSER:  # no label column here: the label sits in the row with the swatch, not on a line of its own
+        if (
+            location == ASSET_BROWSER
+        ):  # no label column here: the label sits in the row with the swatch, not on a line of its own
             row = col.row()
             row.label(text="Tint")
             row.prop(owner, prefix + "tint", text="")
