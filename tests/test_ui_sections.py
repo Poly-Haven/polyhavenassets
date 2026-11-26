@@ -57,6 +57,19 @@ def draw_target(m, target, location):
     return layout
 
 
+def first_index(layout, name):
+    """Position in the draw log of the first call to this layout method."""
+    return next(i for i, (n, _a, _k) in enumerate(layout.log) if n == name)
+
+
+def first_label_index(layout, prefix):
+    return next(i for i, (n, _a, k) in enumerate(layout.log) if n == "label" and str(k.get("text", "")).startswith(prefix))
+
+
+def panel_index(layout, idname):
+    return next(i for i, (n, a, _k) in enumerate(layout.log) if n == "panel" and a[0] == idname)
+
+
 def header_ops(layout):
     """(idname of each layout panel, section of its reset button or None)."""
     out = []
@@ -161,8 +174,13 @@ def test_hdri_section():
             str(props),
         )
     layout = draw_target(m, target, "PROPERTIES")
-    check([h[0] for h in header_ops(layout)] == ["pha_hdri_adjust", "pha_info"], "HDRI has an Adjust panel and an Info panel")
-    check(header_ops(layout)[0][1] == ["pha.reset_adjustments"], "Adjust header has the reset button, Info does not", str(header_ops(layout)))
+    check([h[0] for h in header_ops(layout)] == ["pha_info", "pha_hdri_adjust"], "HDRI has an Info panel, then an Adjust panel")
+    check(header_ops(layout)[1][1] == ["pha.reset_adjustments"] and header_ops(layout)[0][1] == [], "Adjust header has the reset button, Info does not", str(header_ops(layout)))
+    check(any(str(x).startswith("Author") for x in drawn(layout)[2]), "the Info body is drawn (the fake layout does not collapse it)")
+    browser = draw_target(m, target, "ASSET_BROWSER")
+    check([h[0] for h in header_ops(browser)] == ["pha_hdri_adjust"], "asset browser: no collapsible Info panel", str(header_ops(browser)))
+    check(any(str(x).startswith("Author") for x in drawn(browser)[2]), "asset browser: the info is drawn straight into the layout")
+    check(first_label_index(browser, "Author") < first_index(browser, "panel"), "asset browser: info comes before the Adjust panel")
     FakeLayout.closed = {"pha_hdri_adjust", "pha_info"}
     check(drawn(draw_target(m, target, "PROPERTIES"))[0] == [], "collapsed panels draw no rows")
     FakeLayout.closed = set()
@@ -184,10 +202,15 @@ def test_texture_sections():
         layout = draw_target(m, target, location)
         props, ops, labels = drawn(layout)
         check(props == TEXTURE_UV, f"texture UV in {location}: rows in order", str(props))
-        check(ops[:3] == ["pha.tex_scale_fix", "pha.tex_displacement_setup", "wm.url_open"] or ops[:2] == ["pha.tex_scale_fix", "pha.tex_displacement_setup"], f"texture in {location}: buttons", str(ops))
+        check([o for o in ops if o != "wm.url_open"][:2] == ["pha.tex_scale_fix", "pha.tex_displacement_setup"], f"texture in {location}: buttons", str(ops))
         check("Needs a subdivided mesh" in labels, f"texture in {location}: subdivision note")
-        check([h[0] for h in header_ops(layout)] == ["pha_tex_mapping", "pha_tex_surface", "pha_adjust", "pha_info"], f"texture in {location}: panels")
-        check(all(h[1] == ["pha.reset_adjustments"] for h in header_ops(layout)[:3]) and header_ops(layout)[3][1] == [], f"texture in {location}: reset buttons")
+        # The Info section comes first; in the asset browser it is always open, with no panel of its own
+        controls = ["pha_tex_mapping", "pha_tex_surface", "pha_adjust"]
+        expected = controls if location == "ASSET_BROWSER" else ["pha_info"] + controls
+        check([h[0] for h in header_ops(layout)] == expected, f"texture in {location}: panels", str([h[0] for h in header_ops(layout)]))
+        check(all(h[1] == ["pha.reset_adjustments"] for h in header_ops(layout) if h[0] in controls) and all(h[1] == [] for h in header_ops(layout) if h[0] == "pha_info"), f"texture in {location}: reset buttons")
+        info_at = first_label_index(layout, "Author") if location == "ASSET_BROWSER" else panel_index(layout, "pha_info")
+        check(info_at < panel_index(layout, "pha_tex_mapping"), f"texture in {location}: Info is drawn before the controls")
     plane.modifiers.new("sub", "SUBSURF")
     m.sections.clear_caches()
     check("Needs a subdivided mesh" not in drawn(draw_target(m, target, "VIEW3D"))[2], "no note once a user has a Subdivision modifier")
@@ -246,7 +269,11 @@ def test_model_section():
         check(props == ["pha_model_brightness", "pha_model_saturation", "pha_model_tint", "pha_model_roughness"], f"model in {location}: Adjust rows only", str(props))
         check("Applies to all 4 materials" in labels, f"model in {location}: note", str(labels))
         check(("object.duplicates_make_real" in ops) == (location != "ASSET_BROWSER"), f"model in {location}: Edit Asset only where there is an instance", str(ops))
-        check([h[0] for h in header_ops(layout)] == ["pha_adjust", "pha_info"], f"model in {location}: Adjust and Info panels only")
+        expected = ["pha_adjust"] if location == "ASSET_BROWSER" else ["pha_info", "pha_adjust"]
+        check([h[0] for h in header_ops(layout)] == expected, f"model in {location}: Info (not in the asset browser) and Adjust panels only", str([h[0] for h in header_ops(layout)]))
+        # the materials note sits below the Adjust controls, set off by a separator
+        note = next(i for i, (n, _a, k) in enumerate(layout.log) if n == "label" and str(k.get("text", "")).startswith("Applies to"))
+        check(panel_index(layout, "pha_adjust") < note and layout.log[note - 2][0] == "separator", f"model in {location}: the note comes after the Adjust panel, below a separator", str(layout.log[note - 3 : note + 1]))
     one, empty1 = fixtures.append_model(fixtures.MODEL)
     labels = drawn(draw_target(m, m.targets.resolve_collection(bpy.context, one, empty1), "VIEW3D"))[2]
     check(not any("Applies to" in str(x) for x in labels), "a one-material model has no note", str(labels))
@@ -395,7 +422,7 @@ def test_view3d_panel():
     check(result is not None and result[0] is not None, "draw: texture header and body")
     props, ops, labels = drawn(result[1])
     check(props == TEXTURE_UV, "draw: texture rows in the Item tab", str(props))
-    check("Asset: " + fixtures.TEXTURE in drawn(result[0])[2], "draw: header names the asset")
+    check(fixtures.TEXTURE in drawn(result[0])[2], "draw: header names the asset, without a prefix")
     result = draw_panel(names, active_object=empty)
     check(drawn(result[1])[0][:1] == ["pha_model_brightness"] and "object.duplicates_make_real" in drawn(result[1])[1], "draw: instanced model with Edit Asset")
     result = draw_panel(names, active_object=mesh)

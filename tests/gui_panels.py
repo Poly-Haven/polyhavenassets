@@ -349,7 +349,7 @@ def step_find_brightness():
     after the Mapping and Surface sections, so it is found by reading the UI region's buttons."""
     area = state["big"]
     region = next(r for r in area.regions if r.type == "UI")
-    state["brightness_xy"] = (area.x + 1135, area.y + area.height - 757)  # from the 1500x900 screenshot of the tab
+    state["brightness_xy"] = (area.x + 1135, area.y + area.height - 778)  # from the 1500x900 screenshot of the tab, with the collapsed Info panel above Mapping
     log(f"brightness field at {state['brightness_xy']}, UI region {region.x},{region.y} {region.width}x{region.height}")
 
 

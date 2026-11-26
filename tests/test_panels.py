@@ -1,8 +1,8 @@
 """The three Properties-editor panel families: poll and draw run without errors for each asset type, and draw the
 same controls in the same order as before the shared draw function (WP1).
 
-Everything outside the new control sections stays as it was in v1.2.4: header, info, ordering, and the legacy
-buttons. The sections that were filled in since (HDRI Adjust, texture Mapping / Surface / Adjust, model Adjust) are
+Everything outside the new control sections stays as recorded in baseline_draws.json: header, info, ordering, and
+the legacy buttons. The sections that were filled in since (HDRI Adjust, texture Mapping / Surface / Adjust, model Adjust) are
 replaced here by the stubs they started as, so the recorded baseline still applies; their own output is tested in
 test_ui_sections.py.
 
@@ -102,7 +102,7 @@ def test_hdri_panel():
     record_progress("hdri_progress", "PHA_PT_asset_hdri", world=world)
     check(result is not None, "HDRI panel polls true for an HDRI world")
     header, body = result
-    check(f"Asset: {fixtures.HDRI}" in labels(header), "HDRI header shows the slug")
+    check(fixtures.HDRI in labels(header), "HDRI header shows the slug, without a prefix")
     check(menus(header) == [("PHA_MT_resolution_switch_hdri", "1K")], "HDRI header has the resolution menu", str(menus(header)))
     check([o for o in ops(body) if o != "wm.url_open"] == [], "HDRI body has no controls yet, only the info box")
     check(any("Author" in str(x) for x in labels(body)), "HDRI body draws the info box")
@@ -124,7 +124,7 @@ def test_texture_panels():
         check(result is not None, f"{cls} polls true for a texture")
         header, body = result
         check(menus(header) == [("PHA_MT_resolution_switch_texture", "1K")], f"{cls} header menu", str(menus(header)))
-        check(ops(body)[:2] == ["pha.tex_scale_fix", "pha.tex_displacement_setup"], f"{cls} buttons in today's order", str(ops(body)))
+        check(ops(body)[:3] == ["wm.url_open"] * 3 and ops(body)[3:5] == ["pha.tex_scale_fix", "pha.tex_displacement_setup"], f"{cls} info buttons, then the texture buttons", str(ops(body)))
         check(draw_panel(cls, material=None) is None, f"{cls} hidden with no material")
         check(draw_panel(cls, material=bpy.data.materials.new("plain")) is None, f"{cls} hidden for a plain material")
     # A model's material does not get the texture panel
@@ -147,7 +147,7 @@ def test_model_panels():
         "model header has LOD and resolution menus",
         str(menus(header)),
     )
-    check(ops(body)[0] == "object.duplicates_make_real", "model body starts with Edit Asset", str(ops(body)))
+    check(ops(body) == ["wm.url_open"] * 3 + ["object.duplicates_make_real"], "model body: the info buttons, then Edit Asset", str(ops(body)))
 
     col2, empty2 = fixtures.append_model(fixtures.MODEL)
     result = draw_panel("PHA_PT_asset_model", object=empty2)
@@ -171,7 +171,7 @@ def test_model_panels():
         check(result is not None, f"{cls} polls true for a made-real model's material")
         header, body = result
         check(menus(header) == [("PHA_MT_resolution_switch_texture", "1K")], f"{cls} header menu", str(menus(header)))
-        check(ops(body)[0] == "object.duplicates_make_real", f"{cls} body as today", str(ops(body)))
+        check(ops(body) == ["wm.url_open"] * 3 + ["object.duplicates_make_real"], f"{cls} body as today", str(ops(body)))
         check(draw_panel(cls, material=None) is None, f"{cls} hidden with no material")
     tex_material, _ = fixtures.append_texture()
     check(draw_panel("PHA_PT_asset_model_cycles", material=tex_material) is None, "model panel hidden for a texture")
@@ -188,13 +188,14 @@ def test_context_pointers_set():
     check(pointers == [("pha_target_id", world)], "body sets pha_target_id", str(pointers))
 
 
-def test_parity_with_v1_2_4():
-    """The draw calls are the same as those recorded from the Release v1.2.4 code (commit abdc9ee), kept in
-    tests/baseline_draws.json. Regenerate only from that commit: PHA_DUMP_DRAWS=<file> on an extracted checkout."""
+def test_parity_with_baseline():
+    """The draw calls are the same as those recorded in tests/baseline_draws.json: the panel code from before the
+    control sections were added, re-recorded when its layout was changed on purpose (Info first, no box around it,
+    the slug alone in the header). Regenerate with PHA_DUMP_DRAWS=<file> and review the diff before committing."""
     baseline = json.loads((Path(__file__).resolve().parent / "baseline_draws.json").read_text())
     check(set(baseline) == set(DUMP), "same panels recorded as in the baseline", f"{sorted(set(baseline) ^ set(DUMP))}")
     for name, expected in baseline.items():
-        check(plain_roundtrip(DUMP.get(name)) == expected, f"{name}: draw calls identical to v1.2.4")
+        check(plain_roundtrip(DUMP.get(name)) == expected, f"{name}: draw calls identical to the baseline")
 
 
 def plain_roundtrip(value):
@@ -211,4 +212,4 @@ if __name__ == "__main__":
     import atexit
 
     atexit.register(finish_and_dump)
-    fixtures.run(test_hdri_panel, test_texture_panels, test_model_panels, test_context_pointers_set, test_parity_with_v1_2_4)
+    fixtures.run(test_hdri_panel, test_texture_panels, test_model_panels, test_context_pointers_set, test_parity_with_baseline)

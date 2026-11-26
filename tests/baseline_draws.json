@@ -8,7 +8,7 @@
     "label",
     [
      "text",
-     "Asset: abandoned_parking"
+     "abandoned_parking"
     ]
    ],
    [
@@ -33,12 +33,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -159,7 +153,7 @@
     "label",
     [
      "text",
-     "Asset: abandoned_parking"
+     "abandoned_parking"
     ]
    ],
    [
@@ -208,12 +202,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -334,7 +322,7 @@
     "label",
     [
      "text",
-     "Asset: rocky_terrain_02"
+     "rocky_terrain_02"
     ]
    ],
    [
@@ -359,31 +347,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "row"
-   ],
-   [
-    "operator",
-    "pha.tex_scale_fix",
-    [
-     "icon",
-     "CON_SIZELIMIT"
-    ]
-   ],
-   [
-    "operator",
-    "pha.tex_displacement_setup",
-    [
-     "icon",
-     "MOD_DISPLACE"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -480,6 +443,25 @@
     [
      "text",
      "Support us!"
+    ]
+   ],
+   [
+    "row"
+   ],
+   [
+    "operator",
+    "pha.tex_scale_fix",
+    [
+     "icon",
+     "CON_SIZELIMIT"
+    ]
+   ],
+   [
+    "operator",
+    "pha.tex_displacement_setup",
+    [
+     "icon",
+     "MOD_DISPLACE"
     ]
    ]
   ]
@@ -493,7 +475,7 @@
     "label",
     [
      "text",
-     "Asset: rocky_terrain_02"
+     "rocky_terrain_02"
     ]
    ],
    [
@@ -542,31 +524,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "row"
-   ],
-   [
-    "operator",
-    "pha.tex_scale_fix",
-    [
-     "icon",
-     "CON_SIZELIMIT"
-    ]
-   ],
-   [
-    "operator",
-    "pha.tex_displacement_setup",
-    [
-     "icon",
-     "MOD_DISPLACE"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -664,6 +621,25 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "row"
+   ],
+   [
+    "operator",
+    "pha.tex_scale_fix",
+    [
+     "icon",
+     "CON_SIZELIMIT"
+    ]
+   ],
+   [
+    "operator",
+    "pha.tex_displacement_setup",
+    [
+     "icon",
+     "MOD_DISPLACE"
+    ]
    ]
   ]
  },
@@ -676,7 +652,7 @@
     "label",
     [
      "text",
-     "Asset: rocky_terrain_02"
+     "rocky_terrain_02"
     ]
    ],
    [
@@ -703,31 +679,6 @@
     "column"
    ],
    [
-    "row"
-   ],
-   [
-    "operator",
-    "pha.tex_scale_fix",
-    [
-     "icon",
-     "CON_SIZELIMIT"
-    ]
-   ],
-   [
-    "operator",
-    "pha.tex_displacement_setup",
-    [
-     "icon",
-     "MOD_DISPLACE"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
-   ],
-   [
     "column",
     [
      "align",
@@ -823,6 +774,25 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "row"
+   ],
+   [
+    "operator",
+    "pha.tex_scale_fix",
+    [
+     "icon",
+     "CON_SIZELIMIT"
+    ]
+   ],
+   [
+    "operator",
+    "pha.tex_displacement_setup",
+    [
+     "icon",
+     "MOD_DISPLACE"
+    ]
    ]
   ]
  },
@@ -835,7 +805,7 @@
     "label",
     [
      "text",
-     "Asset: rocky_terrain_02"
+     "rocky_terrain_02"
     ]
    ],
    [
@@ -886,31 +856,6 @@
     "column"
    ],
    [
-    "row"
-   ],
-   [
-    "operator",
-    "pha.tex_scale_fix",
-    [
-     "icon",
-     "CON_SIZELIMIT"
-    ]
-   ],
-   [
-    "operator",
-    "pha.tex_displacement_setup",
-    [
-     "icon",
-     "MOD_DISPLACE"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
-   ],
-   [
     "column",
     [
      "align",
@@ -1006,6 +951,25 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "row"
+   ],
+   [
+    "operator",
+    "pha.tex_scale_fix",
+    [
+     "icon",
+     "CON_SIZELIMIT"
+    ]
+   ],
+   [
+    "operator",
+    "pha.tex_displacement_setup",
+    [
+     "icon",
+     "MOD_DISPLACE"
+    ]
    ]
   ]
  },
@@ -1018,7 +982,7 @@
     "label",
     [
      "text",
-     "Asset: flower_gazania"
+     "flower_gazania"
     ]
    ],
    [
@@ -1053,24 +1017,6 @@
     "column"
    ],
    [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
-   ],
-   [
     "column",
     [
      "align",
@@ -1166,6 +1112,18 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ]
   ]
  },
@@ -1178,7 +1136,7 @@
     "label",
     [
      "text",
-     "Asset: flower_gazania"
+     "flower_gazania"
     ]
    ],
    [
@@ -1229,24 +1187,6 @@
     "column"
    ],
    [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
-   ],
-   [
     "column",
     [
      "align",
@@ -1342,6 +1282,18 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ]
   ]
  },
@@ -1354,7 +1306,7 @@
     "label",
     [
      "text",
-     "Asset: Barrel_01"
+     "Barrel_01"
     ]
    ],
    [
@@ -1379,24 +1331,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -1526,6 +1460,18 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ]
   ]
  },
@@ -1538,7 +1484,7 @@
     "label",
     [
      "text",
-     "Asset: Camera_01"
+     "Camera_01"
     ]
    ],
    [
@@ -1563,24 +1509,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -1695,6 +1623,18 @@
     [
      "text",
      "Support us!"
+    ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
     ]
    ]
   ]
@@ -1708,7 +1648,7 @@
     "label",
     [
      "text",
-     "Asset: Camera_01"
+     "Camera_01"
     ]
    ],
    [
@@ -1757,24 +1697,6 @@
   "body": [
    [
     "column"
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
    ],
    [
     "column",
@@ -1890,6 +1812,18 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ]
   ]
  },
@@ -1902,7 +1836,7 @@
     "label",
     [
      "text",
-     "Asset: Camera_01"
+     "Camera_01"
     ]
    ],
    [
@@ -1929,24 +1863,6 @@
     "column"
    ],
    [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
-   ],
-   [
     "column",
     [
      "align",
@@ -2060,6 +1976,18 @@
      "text",
      "Support us!"
     ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ]
   ]
  },
@@ -2072,7 +2000,7 @@
     "label",
     [
      "text",
-     "Asset: Camera_01"
+     "Camera_01"
     ]
    ],
    [
@@ -2123,24 +2051,6 @@
     "column"
    ],
    [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
-   ],
-   [
-    "separator"
-   ],
-   [
-    "box"
-   ],
-   [
     "column",
     [
      "align",
@@ -2253,6 +2163,18 @@
     [
      "text",
      "Support us!"
+    ]
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
     ]
    ]
   ]

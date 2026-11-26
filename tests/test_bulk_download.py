@@ -570,7 +570,7 @@ def test_menu_row():
     bm = fixtures.addon_module("ui.bulk_menu")
     layout = FakeLayout()
     bm.draw_row(layout)
-    check([(n, a, k.get("icon")) for n, a, k in layout.log] == [("operator", ("pha.bulk_download_prepare",), "IMPORT")], "menu row", layout.log)
+    check([(n, a, k.get("icon")) for n, a, k in layout.log] == [("operator", ("pha.bulk_download_prepare",), None)], "menu row", layout.log)
 
 
 LIVE = ["kloofendal_misty_morning_puresky", "fine_grained_wood", "ceramic_vase_01"]  # about 10 MB at 2K with their 1K base
