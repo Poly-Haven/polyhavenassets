@@ -41,9 +41,7 @@ def draw(self, context, layout, asset_id):
     if not info:
         return
 
-    layout.separator()
-    box = layout.box()
-    col = box.column(align=True)
+    col = layout.column(align=True)
     col.label(text=f"Author{'s' if len(info['authors']) != 1 else ''}: {', '.join(info['authors'])}")
     col.label(text=f"Published: {time.strftime('%Y-%m-%d', time.gmtime(info['date_published']))}")
     if "dimensions" in info:
@@ -89,7 +87,7 @@ def draw(self, context, layout, asset_id):
             if "url" in sponsor_data:
                 row.operator("wm.url_open", text="", icon="LINKED", emboss=False).url = sponsor_data["url"]
 
-    row = box.row()
+    row = layout.row()
     row.operator("wm.url_open", text="View on polyhaven.com", icon="URL").url = (
         f"https://polyhaven.com/a/{asset_id}"
     )
