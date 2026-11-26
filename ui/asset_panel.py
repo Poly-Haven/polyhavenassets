@@ -74,9 +74,11 @@ def draw_asset_header(layout, context, target):
 
 
 def draw_asset_panel(layout, context, target, location=PROPERTIES):
-    """Body of the panel: the controls for this kind of asset, then the info box."""
+    """Body of the panel: for a model Edit Asset, then the info box, then the controls for this kind of asset."""
     targets.set_target_context(layout, target)
     col = layout.column()
+    if target.kind == MODEL:
+        draw_edit_asset(col, target, location)
     draw_info_section(col, context, target, location)
     if not target.editable and target.reason:
         col.label(text=target.reason, icon="LIBRARY_DATA_DIRECT")
@@ -305,11 +307,15 @@ def draw_adjust_section(layout, target, info, location, summary=None):
 # --- Model ----------------------------------------------------------------------------------------------------
 
 
-def draw_model_sections(layout, context, target, location):
-    """Edit Asset (as the Properties panels have always drawn it: greyed out when the object is not an instance),
-    then the Adjust controls for all of the model's materials. Models have no Mapping or Surface."""
+def draw_edit_asset(layout, target, location):
+    """Edit Asset, at the top of a model's panel (as the Properties panels have always drawn it: greyed out when the
+    object is not an instance)."""
     if location == PROPERTIES or target.instance is not None:
         layout.operator("object.duplicates_make_real", text="Edit Asset", icon="GREASEPENCIL")
+
+
+def draw_model_sections(layout, context, target, location):
+    """The Adjust controls for all of the model's materials. Models have no Mapping or Surface."""
     summary = sections.model_summary(target)
     draw_adjust_section(layout, target, None, location, summary)
     if summary.total > 1:

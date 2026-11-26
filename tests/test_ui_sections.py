@@ -269,6 +269,9 @@ def test_model_section():
         check(props == ["pha_model_brightness", "pha_model_saturation", "pha_model_tint", "pha_model_roughness"], f"model in {location}: Adjust rows only", str(props))
         check("Applies to all 4 materials" in labels, f"model in {location}: note", str(labels))
         check(("object.duplicates_make_real" in ops) == (location != "ASSET_BROWSER"), f"model in {location}: Edit Asset only where there is an instance", str(ops))
+        if "object.duplicates_make_real" in ops:  # Edit Asset is the first thing drawn, above the Info section
+            info_at = first_label_index(layout, "Author") if location == "ASSET_BROWSER" else panel_index(layout, "pha_info")
+            check(first_index(layout, "operator") < info_at and layout.log[first_index(layout, "operator")][1][0] == "object.duplicates_make_real", f"model in {location}: Edit Asset above the Info section", str(layout.log[:3]))
         expected = ["pha_adjust"] if location == "ASSET_BROWSER" else ["pha_info", "pha_adjust"]
         check([h[0] for h in header_ops(layout)] == expected, f"model in {location}: Info (not in the asset browser) and Adjust panels only", str([h[0] for h in header_ops(layout)]))
         # the materials note sits below the Adjust controls, set off by a separator

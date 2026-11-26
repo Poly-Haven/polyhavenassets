@@ -1017,6 +1017,18 @@
     "column"
    ],
    [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
+   ],
+   [
     "column",
     [
      "align",
@@ -1111,18 +1123,6 @@
     [
      "text",
      "Support us!"
-    ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
     ]
    ]
   ]
@@ -1187,6 +1187,18 @@
     "column"
    ],
    [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
+   ],
+   [
     "column",
     [
      "align",
@@ -1282,18 +1294,6 @@
      "text",
      "Support us!"
     ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
    ]
   ]
  },
@@ -1331,6 +1331,18 @@
   "body": [
    [
     "column"
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ],
    [
     "column",
@@ -1460,18 +1472,6 @@
      "text",
      "Support us!"
     ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
-    ]
    ]
   ]
  },
@@ -1509,6 +1509,18 @@
   "body": [
    [
     "column"
+   ],
+   [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
    ],
    [
     "column",
@@ -1623,18 +1635,6 @@
     [
      "text",
      "Support us!"
-    ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
     ]
    ]
   ]
@@ -1699,6 +1699,18 @@
     "column"
    ],
    [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
+   ],
+   [
     "column",
     [
      "align",
@@ -1811,18 +1823,6 @@
     [
      "text",
      "Support us!"
-    ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
     ]
    ]
   ]
@@ -1863,6 +1863,18 @@
     "column"
    ],
    [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
+   ],
+   [
     "column",
     [
      "align",
@@ -1975,18 +1987,6 @@
     [
      "text",
      "Support us!"
-    ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
     ]
    ]
   ]
@@ -2051,6 +2051,18 @@
     "column"
    ],
    [
+    "operator",
+    "object.duplicates_make_real",
+    [
+     "icon",
+     "GREASEPENCIL"
+    ],
+    [
+     "text",
+     "Edit Asset"
+    ]
+   ],
+   [
     "column",
     [
      "align",
@@ -2163,18 +2175,6 @@
     [
      "text",
      "Support us!"
-    ]
-   ],
-   [
-    "operator",
-    "object.duplicates_make_real",
-    [
-     "icon",
-     "GREASEPENCIL"
-    ],
-    [
-     "text",
-     "Edit Asset"
     ]
    ]
   ]

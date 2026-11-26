@@ -33,8 +33,7 @@ def legacy_texture_sections(layout, context, target, location):
 
 
 def legacy_model_sections(layout, context, target, location):
-    if location == "PROPERTIES" or target.instance is not None:
-        layout.operator("object.duplicates_make_real", text="Edit Asset", icon="GREASEPENCIL")
+    pass
 
 
 def setup():
@@ -147,7 +146,7 @@ def test_model_panels():
         "model header has LOD and resolution menus",
         str(menus(header)),
     )
-    check(ops(body) == ["wm.url_open"] * 3 + ["object.duplicates_make_real"], "model body: the info buttons, then Edit Asset", str(ops(body)))
+    check(ops(body) == ["object.duplicates_make_real"] + ["wm.url_open"] * 3, "model body: Edit Asset, then the info buttons", str(ops(body)))
 
     col2, empty2 = fixtures.append_model(fixtures.MODEL)
     result = draw_panel("PHA_PT_asset_model", object=empty2)
@@ -171,7 +170,7 @@ def test_model_panels():
         check(result is not None, f"{cls} polls true for a made-real model's material")
         header, body = result
         check(menus(header) == [("PHA_MT_resolution_switch_texture", "1K")], f"{cls} header menu", str(menus(header)))
-        check(ops(body) == ["wm.url_open"] * 3 + ["object.duplicates_make_real"], f"{cls} body as today", str(ops(body)))
+        check(ops(body) == ["object.duplicates_make_real"] + ["wm.url_open"] * 3, f"{cls} body: Edit Asset above the info", str(ops(body)))
         check(draw_panel(cls, material=None) is None, f"{cls} hidden with no material")
     tex_material, _ = fixtures.append_texture()
     check(draw_panel("PHA_PT_asset_model_cycles", material=tex_material) is None, "model panel hidden for a texture")
