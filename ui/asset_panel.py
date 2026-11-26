@@ -276,9 +276,8 @@ def draw_adjust_section(layout, target, info, location, summary=None):
         return control, lambda col: col.prop(owner, prefix + name, slider=True)
 
     def tint(col):
-        if (
-            location == ASSET_BROWSER
-        ):  # no label column here: the label sits in the row with the swatch, not on a line of its own
+        # no label column here: the label sits in the row with the swatch, not on a line of its own
+        if location == ASSET_BROWSER:
             row = col.row()
             row.label(text="Tint")
             row.prop(owner, prefix + "tint", text="")
