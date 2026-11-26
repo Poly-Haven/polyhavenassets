@@ -576,6 +576,19 @@ def test_menu_row():
 LIVE = ["kloofendal_misty_morning_puresky", "fine_grained_wood", "ceramic_vase_01"]  # about 10 MB at 2K with their 1K base
 
 
+def test_dialog_has_select_all_button():
+    """The dialog draws the Select all button under the list; its draw is the shared list block with the button on."""
+    from types import SimpleNamespace
+
+    from fixtures import FakeLayout
+
+    layout = FakeLayout()
+    M["op"].PHA_OT_bulk_download.draw(SimpleNamespace(layout=layout), bpy.context)
+    buttons = [k for n, a, k in layout.log if n == "prop" and a[1] == "select_all" and k.get("text")]
+    check(buttons == [{"text": "Select all", "toggle": True}], "the dialog draws a Select all button", str(buttons))
+    check(sum(1 for n, a, k in layout.log if n == "prop" and a[1] == "select_all") == 2, "next to the header checkbox")
+
+
 def test_live():
     """Opt-in (env PHA_TEST_LIVE=1): a real bulk download of three small assets at 2K from the live service into an empty
     library, built by a real background Blender, then a resolution switch on one of them with the network cut."""
@@ -621,7 +634,7 @@ def finish_up():
 
 
 setup()
-fixtures.run(test_register_twice, test_menu_row, test_make_blend_args_match_fetch, test_background_blender_is_bounded, test_job_does_not_touch_bpy_off_the_main_thread,
+fixtures.run(test_register_twice, test_menu_row, test_dialog_has_select_all_button, test_make_blend_args_match_fetch, test_background_blender_is_bounded, test_job_does_not_touch_bpy_off_the_main_thread,
              test_end_to_end_flat, test_end_to_end_typed, test_highest_and_capped, test_one_failure_does_not_stop_the_rest,
              test_cancel_and_resume, test_disk_full_stops_the_batch, test_unknown_sizes_are_skipped,
              test_changed_asset_is_rebuilt, test_refusals_reopen_without_prepare, test_live)

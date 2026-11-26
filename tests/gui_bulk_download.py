@@ -454,6 +454,19 @@ def phase_a():
     yield from refresh_dialog()
     shot("dialog_in_use")
 
+    # --- The Select all button under the list (bottom left, in the counts row; read off the 1500x900 screenshot): the same
+    # action as the header checkbox, and it reads Deselect all once every listed row is ticked
+    select_all = (58, window().height - 843)
+    check(not st.select_all, "some listed rows are not ticked yet")
+    yield from click(*select_all)
+    check(st.select_all and bs.summary(st).selected == len(match) + len(other), "clicking Select all ticks every listed row, hidden selections stay", str(bs.summary(st).selected))
+    yield from refresh_dialog()
+    shot("select_all_on")
+    yield from click(*select_all)
+    check(not st.select_all and bs.summary(st).selected == len(other), "clicking Deselect all clears the listed rows only", str(bs.summary(st).selected))
+    bs.set_selected(st, match[: 15] + other)
+    yield from refresh_dialog()
+
     # --- Not enough space: everything at 8K against a disk with 120 GB free
     import shutil as sh
 

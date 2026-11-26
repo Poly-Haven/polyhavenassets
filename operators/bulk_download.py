@@ -240,7 +240,7 @@ class PHA_OT_bulk_download(bpy.types.Operator):
         layout.separator()
         free = _space["free"]
         extra = f"{format_bytes(free)} free on {_space['drive']}" if free is not None else ""
-        bulk_common.draw_list_block(layout, context, state, extra_right=extra)
+        bulk_common.draw_list_block(layout, context, state, extra_right=extra, select_button=True)
         if free is not None:
             s = bulk_state.summary(state)
             if s.selected and not enough_space(free, s.bytes):

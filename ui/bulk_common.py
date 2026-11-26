@@ -64,9 +64,10 @@ def draw_header(layout, state):
     row.prop(state, "sort_reverse", text="", icon="SORT_DESC" if state.sort_reverse else "SORT_ASC", emboss=False)
 
 
-def draw_list_block(layout, context, state, rows=ROWS, extra_right=""):
+def draw_list_block(layout, context, state, rows=ROWS, extra_right="", select_button=False):
     """The whole list block: header, list and counts line. extra_right is appended to the sizes text on the right of
-    the counts line (the dialog adds "· 1.21 TB free on D:")."""
+    the counts line (the dialog adds "· 1.21 TB free on D:"). select_button puts a compact Select all / Deselect all
+    button, the header checkbox's own property, on the left of the counts."""
     draw_header(layout, state)
     layout.template_list(
         "PHA_UL_bulk_assets", LIST_ID.get(state.mode, "bulk_download"), state, "items", state, "active_index", rows=rows
@@ -77,7 +78,13 @@ def draw_list_block(layout, context, state, rows=ROWS, extra_right=""):
     elif not s.total:
         layout.label(text="No assets loaded")
     split = layout.split(factor=0.5)
-    split.label(text=s.counts_text())
+    if select_button:
+        left = split.row()
+        left.alignment = "LEFT"
+        left.prop(state, "select_all", text="Deselect all" if state.select_all else "Select all", toggle=True)
+        left.label(text=s.counts_text())
+    else:
+        split.label(text=s.counts_text())
     right = split.row()
     right.alignment = "RIGHT"
     text = s.size_text(state.mode)

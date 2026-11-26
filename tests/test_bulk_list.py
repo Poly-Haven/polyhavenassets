@@ -355,6 +355,40 @@ def test_drawing():
     check(any(i[1] == "Models/Furniture/Seating" for i in items), "full paths")
 
 
+def test_select_all_button():
+    """The Select all button under the list is the header checkbox's own property: drawn with the counts, on their left,
+    and what it does is whatever the checkbox does."""
+    bs, bc = MODS["bs"], MODS["bc"]
+    st = fresh()
+    bs.apply_settings(st, type_filter="TEXTURES")
+    layout = FakeLayout()
+    bc.draw_list_block(layout, bpy.context, st)
+    check([a[1] for n, a, k in layout.log if n == "prop" and a[1] == "select_all"] == ["select_all"], "no button unless asked for: only the header checkbox")
+    layout = FakeLayout()
+    bc.draw_list_block(layout, bpy.context, st, select_button=True)
+    buttons = [(a, k) for n, a, k in layout.log if n == "prop" and a[1] == "select_all" and k.get("text")]
+    check(len(buttons) == 1 and buttons[0][1] == {"text": "Select all", "toggle": True}, "one Select all toggle button", str(buttons))
+    check(sum(1 for n, a, k in layout.log if n == "prop" and a[1] == "select_all") == 2, "and the header checkbox is still there")
+    check(buttons[0][0][0] == st, "the button is on the same state as the checkbox")
+    names = [(n, k.get("text") if n == "label" else a[1] if n == "prop" else None) for n, a, k in layout.log]
+    at = names.index(("prop", "select_all"), names.index(("prop", "select_all")) + 1)
+    counts = names.index(("label", bs.summary(st).counts_text()))
+    check(at < counts and names[at - 1][0] == "row" and layout.log[at - 1][2] == {} and counts - at == 1, "the button comes right before the counts, in the same row", str(names[at - 2 : counts + 1]))
+    # Pressing it is setting that property (what Blender does for a toggle): same rows as the header checkbox
+    setattr(buttons[0][0][0], buttons[0][0][1], True)
+    check(sorted(bs.selected_slugs(st)) == ["rock_a", "rock_b", "wood_c"], "pressing it selects the matching rows, as the checkbox does", str(bs.selected_slugs(st)))
+    layout = FakeLayout()
+    bc.draw_list_block(layout, bpy.context, st, select_button=True)
+    check(any(n == "prop" and a[1] == "select_all" and k.get("text") == "Deselect all" for n, a, k in layout.log), "once every listed row is ticked it reads Deselect all")
+    setattr(st, "select_all", False)
+    check(bs.selected_slugs(st) == [], "pressing it again clears them")
+    # Bulk Delete keeps the plain counts line
+    d = fresh("DELETE")
+    layout = FakeLayout()
+    bc.draw_list_block(layout, bpy.context, d)
+    check(sum(1 for n, a, k in layout.log if n == "prop" and a[1] == "select_all") == 1, "delete mode: no button")
+
+
 def test_empty_list():
     bs, bc = MODS["bs"], MODS["bc"]
     st = state()
@@ -454,6 +488,7 @@ if __name__ == "__main__":
         test_sorting,
         test_selection_and_counts,
         test_drawing,
+        test_select_all_button,
         test_empty_list,
         test_delete_mode,
         test_real_library,
