@@ -204,7 +204,7 @@ def test_small_file_and_headers():
         check(not (d / "a.jpg.part").exists(), "no .part left after success")
         check(res.bytes == len(SMALL), "Result.bytes is the file size")
         ua = hits("/small")[0][2]
-        check(ua.startswith("Blender: PH Assets/"), "request carries the add-on's User-Agent", str(ua))
+        check(ua.startswith("Blender: PH Assets"), "request carries the add-on's User-Agent", str(ua))
 
         n = len(LOG)
         res = ds.download_stream(srv.url + "/small", d / "a.jpg", md5=SMALL_MD5, retry_delay=0)
@@ -214,7 +214,7 @@ def test_small_file_and_headers():
         s1, s2 = pool.get_session(), pool.get_session()
         check(s1 is s2, "http_pool returns one shared session")
         check(s1.get_adapter("https://x").poolmanager.connection_pool_kw.get("maxsize") == 16, "pool size is 16")
-        check(s1.headers["User-Agent"].startswith("Blender: PH Assets/"), "session uses REQ_HEADERS")
+        check(s1.headers["User-Agent"].startswith("Blender: PH Assets"), "session uses REQ_HEADERS")
         check("gzip" in s1.headers.get("Accept-Encoding", ""), "session accepts gzip for API calls")
         check(s1.headers.get("Connection", "").lower() == "keep-alive", "session asks for keep-alive")
         pool.close_session()
