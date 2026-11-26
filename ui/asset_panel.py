@@ -77,6 +77,7 @@ def draw_asset_panel(layout, context, target, location=PROPERTIES):
     """Body of the panel: the controls for this kind of asset, then the info box."""
     targets.set_target_context(layout, target)
     col = layout.column()
+    draw_info_section(col, context, target, location)
     if not target.editable and target.reason:
         col.label(text=target.reason, icon="LIBRARY_DATA_DIRECT")
     if target.kind == HDRI:
@@ -85,7 +86,6 @@ def draw_asset_panel(layout, context, target, location=PROPERTIES):
         draw_texture_sections(col, context, target, location)
     else:
         draw_model_sections(col, context, target, location)
-    draw_info_section(col, context, target, location)
 
 
 # --- Building blocks ------------------------------------------------------------------------------------------
@@ -319,7 +319,10 @@ def draw_model_sections(layout, context, target, location):
 
 
 def draw_info_section(layout, context, target, location):
-    header, body = layout.panel("pha_info", default_closed=location != ASSET_BROWSER)
-    header.label(text="Info")
-    if body is not None:
-        asset_info_box.draw(None, context, body, target.asset_id)
+    if location == ASSET_BROWSER:
+        asset_info_box.draw(None, context, layout, target.asset_id)
+    else:
+        header, body = layout.panel("pha_info", default_closed=True)
+        header.label(text="Info")
+        if body is not None:
+            asset_info_box.draw(None, context, body, target.asset_id)
