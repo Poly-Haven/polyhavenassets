@@ -64,6 +64,9 @@ def region(kind):
 
 def step_setup():
     fixtures.setup_library()
+    # A catalog file in the library (test_milestones' Fetch copies one in) puts the catalog tree in the sidebar's place,
+    # and the title row this test clicks is then not there
+    (fixtures.LIBRARY / "blender_assets.cats.txt").unlink(missing_ok=True)
     for slug in fixtures.ALL_FIXTURES:
         fixtures.add_resolution(slug, "2k")
     fixtures.load_addon()
