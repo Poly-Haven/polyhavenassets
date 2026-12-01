@@ -36,7 +36,7 @@ RANGES = {
 }
 SOFT_RANGES = {GAMMA: (0.2, 3.0), SATURATION: (0.0, 2.0)}
 DESCRIPTIONS = {
-    GAMMA: "Adjusts contrast; values above 1 also brighten the sun strongly",
+    GAMMA: "Adjusts contrast. Values above 1 also brighten the sun strongly",
     SATURATION: "Colour saturation of the HDRI",
     MIRROR: "Flips the HDRI left to right. The centre of the image stays in place and Rotation turns the same way. "
     "Lights aligned to the HDRI by hand, or by the Sun Position add-on, end up mirrored too",

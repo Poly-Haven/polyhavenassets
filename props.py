@@ -194,7 +194,7 @@ def _surface_property():
 PROJECTION_ITEMS = [
     (tree.UV, "UV", "Use the UV map"),
     (tree.BOX, "Box", "Box mapping in object space: sticks to the object, real-world size"),
-    (tree.WORLD_BOX, "World Box", "Box mapping anchored in the world; continues across objects that share a rotation"),
+    (tree.WORLD_BOX, "World Box", "Box mapping anchored in the world, so it continues across objects that share a rotation"),
 ]
 _PROJECTION_IDS = [item[0] for item in PROJECTION_ITEMS]
 

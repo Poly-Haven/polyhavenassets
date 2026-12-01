@@ -83,7 +83,7 @@ def draw_news(layout, context, news_item):
         elif _operator_exists(target):
             col.operator(target, text=text, **kwargs)
         else:
-            log.warning(f"News button target '{target}' is not a URL or a known operator; skipping button")
+            log.warning(f"News button target '{target}' is not a URL or a known operator, so the button is skipped")
 
 
 # template_icon draws a preview 4 px in from each side of its scale x 20 px square: 64 px at UI scale 1

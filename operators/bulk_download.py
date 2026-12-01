@@ -71,7 +71,7 @@ def space_message(free, bytes_, drive):
     """The one sentence the warning row, the status bar report and the tests share. Same figures as the summary line:
     the selection's bytes plus the 1 GB spare, against what is free."""
     return (
-        f"Not enough free space on {drive} — {format_bytes(bytes_)} to download plus {format_bytes(SPARE_BYTES)} spare, "
+        f"Not enough free space on {drive}: {format_bytes(bytes_)} to download plus {format_bytes(SPARE_BYTES)} spare, "
         f"but only {format_bytes(free)} free."
     )
 
