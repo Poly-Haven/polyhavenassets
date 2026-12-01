@@ -230,7 +230,7 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
     bl_idname = "pha.pull_from_polyhaven"
     bl_label = "Fetch assets from polyhaven.com"
     bl_description = "Updates the local asset library with new assets from polyhaven.com"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = set()
 
     asset_type: bpy.props.StringProperty(default="all")
     revalidate: bpy.props.BoolProperty(default=False)
