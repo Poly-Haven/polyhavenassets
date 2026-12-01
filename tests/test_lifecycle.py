@@ -31,8 +31,11 @@ def pha_names():
     return sorted(n for n in dir(bpy.types) if n.startswith("PHA_"))
 
 
-def test_bulk_pieces_register_and_reload():
-    """Bulk Download and Bulk Delete register with the add-on, leave nothing behind on disable, and survive Reload Scripts."""
+def test_bulk_pieces_register_and_reenable():
+    """Bulk Download and Bulk Delete register with the add-on, leave nothing behind on disable and register again.
+
+    Reload Scripts is not tried here: in a background Blender it does not reload anything. gui_milestones and
+    gui_bulk_lifecycle cover it in a real window."""
     fixtures.setup_library(fixtures.HDRI)
     fixtures.load_addon()
     names = pha_names()
@@ -49,14 +52,12 @@ def test_bulk_pieces_register_and_reload():
     for round_ in (1, 2):
         addon_utils.enable(fixtures.PACKAGE, default_set=True)
         check(pha_names() == names, f"same classes after enable {round_}")
-        bpy.ops.script.reload()
-        check(pha_names() == names, f"same classes after Reload Scripts {round_}")
         props = bpy.context.window_manager.pha_props.bl_rna.properties
-        check("bulk_download" in props and "bulk_delete" in props, f"bulk properties after Reload Scripts {round_}")
+        check("bulk_download" in props and "bulk_delete" in props, f"bulk properties after enable {round_}")
     addon_utils.disable(fixtures.PACKAGE, default_set=True)
     check(not pha_names(), "no PHA_ class left after the final disable")
     check([t.name for t in threading.enumerate()] == ["MainThread"], "no thread left behind", str(threading.enumerate()))
 
 
 if __name__ == "__main__":
-    fixtures.run(test_enable_disable_enable, test_bulk_pieces_register_and_reload)
+    fixtures.run(test_enable_disable_enable, test_bulk_pieces_register_and_reenable)

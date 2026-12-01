@@ -603,6 +603,9 @@ def test_fetch_and_milestones():
             f"{started:.1f}, {total:.1f}",
         )
 
+        # The two bound tests only need the bound honoured, so it is shortened (the 3 s answer above needs the 5 s)
+        pull.MILESTONES_BUDGET = budget = 1.0
+
         # A server trickling one byte every 2 s: every read is quick, the whole takes minutes
         remote.milestones_delay, remote.milestones_trickle = 0, 2
         op = new_operator()
@@ -617,7 +620,7 @@ def test_fetch_and_milestones():
         remote.milestones_trickle = 0
 
         # A server that does not answer at all
-        remote.milestones_delay = 20
+        remote.milestones_delay = 6
         op = new_operator()
         started, total = run_fetch(pull, op, remote, **no_assets)
         check(op.milestone_ring is None and budget - 0.3 < total < budget + 1.5, "no answer: no ring, at the bound",
@@ -648,6 +651,7 @@ def test_fetch_and_milestones():
         run_fetch(pull, op, remote, **no_assets)
         check(op.milestone_ring is None, "the second run, prepare() raising: no ring", str(op.milestone_ring))
     finally:
+        pull.MILESTONES_BUDGET = 5
         m.URL, m.prepare = real_url, real_prepare
         remote.close()
 
