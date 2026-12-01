@@ -3,7 +3,7 @@ import logging
 import requests
 import time
 import threading
-from ..constants import REQ_HEADERS, patreon_url
+from ..constants import REQ_HEADERS, REQ_TIMEOUT, patreon_url
 from .. import icons
 from ..utils.get_asset_info import get_asset_info
 from .. import __package__ as base_package
@@ -19,7 +19,7 @@ def get_sponsor_info(uid):
     log.debug(f"GETTING SPONSOR INFO {uid}")
     url = f"https://api.polyhaven.com/sponsor/{uid}"
     verify_ssl = not bpy.context.preferences.addons[base_package].preferences.disable_ssl_verify
-    res = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl)
+    res = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl, timeout=REQ_TIMEOUT)
 
     if res.status_code != 200:
         log.error(f"Error retrieving sponsor info, status code: {res.status_code}")

@@ -21,6 +21,7 @@ DATA_DIR = os.path.join(
     "polyhaven",
 )
 REQ_HEADERS = requests.utils.default_headers()
+REQ_TIMEOUT = (10, 30)  # (connect, read) seconds for every request that has none of its own; read is per socket read
 _version = ".".join(str(v) for v in sys.modules[__package__].bl_info["version"])
 # admin's download stats classify add-on traffic on the "Blender: PH Assets" prefix, and build_release.py
 # inserts the platform after it (" - Patreon"), so keep that exact text first. When the updater has replaced that

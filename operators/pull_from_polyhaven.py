@@ -7,7 +7,7 @@ from shutil import copy as copy_file
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic, sleep
-from ..constants import REQ_HEADERS
+from ..constants import REQ_HEADERS, REQ_TIMEOUT
 from .. import ephemeral
 from ..utils.download_file import download_file
 from ..utils.get_asset_lib import get_asset_lib
@@ -79,7 +79,7 @@ def download_asset(slug, info, folder, info_fp):
     url = f"https://api.polyhaven.com/files/{slug}"
     verify_ssl = not prefs.disable_ssl_verify
     try:
-        res = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl)
+        res = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl, timeout=REQ_TIMEOUT)
     except Exception as e:
         msg = f"[{type(e).__name__}] Error retrieving {url}"
         log.error(msg)

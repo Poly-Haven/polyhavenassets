@@ -7,7 +7,8 @@ Built from real assets of a read-only library (env PHA_TEST_LIBRARY, default C:\
 asset-list entry and the real /files structure; the 1K files and the .blend are the real local files (so a background
 Blender can really build an asset from them), every other resolution is synthetic bytes of a small deterministic size.
 Knobs: Remote.fail (paths that answer 500), Remote.gone (paths that answer 404), Remote.slow (seconds slept per 64 KB
-chunk of a path), Remote.hits (requests per path).
+chunk of a path), Remote.stall (path -> bytes of the real body sent before the answer stalls, connection left open),
+Remote.hits (requests per path).
 """
 
 import hashlib
@@ -42,6 +43,7 @@ def synth_bytes(path):
 class Remote:
     def __init__(self, slugs=ALL):
         self.fail, self.gone, self.slow, self.hits, self.ranges = set(), set(), {}, {}, {}
+        self.stall = {}  # path -> bytes sent of a 200 that then goes quiet without closing, until close()
         self.assets, self.files, self.blobs = {}, {}, {}  # blobs: path -> bytes or Path
         self.milestones = None  # the /milestones answer
         self.milestones_delay = 0  # seconds before it is sent
@@ -175,6 +177,17 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(500)
         if path in r.gone:
             return self._send(404)
+        if path in r.stall:
+            body = r.files.get(path[len("/files/"):]) if path.startswith("/files/") else r.blobs.get(path)
+            body = json.dumps(body).encode() if isinstance(body, dict) else body
+            body = body.read_bytes() if isinstance(body, Path) else (body or b"")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[: r.stall[path]])
+            self.wfile.flush()
+            r.stop.wait()
+            return
         if path == "/assets":
             return self._send(200, json.dumps(r.assets).encode())
         if path == "/milestones":

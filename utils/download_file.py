@@ -6,25 +6,26 @@ from pathlib import Path
 from random import random
 from time import sleep
 from .filehash import filehash
-from ..constants import REQ_HEADERS
+from ..constants import REQ_HEADERS, REQ_TIMEOUT
 from .. import __package__ as base_package
 
 log = logging.getLogger(__name__)
 
 RES = {}
+NET_RETRY_PAUSE = 2  # seconds before the one more attempt after a network failure
 
 
 def get(url, key):
     global RES
     verify_ssl = not bpy.context.preferences.addons[base_package].preferences.disable_ssl_verify
     try:
-        RES[key] = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl)
+        RES[key] = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl, timeout=REQ_TIMEOUT)
     except Exception as e:
         log.error(e)
         RES[key] = e
 
 
-def download_file(url, dest, hash=None, retries=3):
+def download_file(url, dest, hash=None, retries=3, net_retries=1):
     key = url + str(random() * 1000000)
 
     if hash and dest.exists():
@@ -35,7 +36,7 @@ def download_file(url, dest, hash=None, retries=3):
 
     log.info(f"Downloading {Path(url).name}")
 
-    th = threading.Thread(target=get, kwargs={"url": url, "key": key})
+    th = threading.Thread(target=get, kwargs={"url": url, "key": key}, daemon=True)
     th.start()
 
     while th.is_alive() and not bpy.context.window_manager.pha_props.progress_cancel:
@@ -50,6 +51,19 @@ def download_file(url, dest, hash=None, retries=3):
 
     res = RES.pop(key)
     if isinstance(res, Exception):
+        if net_retries > 0:
+            # A timeout, a refused or dropped connection or a body cut short: one more attempt, unless cancelled
+            log.warning(f"[{type(res).__name__}] Error retrieving {url}, retrying")
+            cancel = bpy.context.window_manager.pha_props
+            for _ in range(int(NET_RETRY_PAUSE * 10)):
+                if cancel.progress_cancel:
+                    break
+                sleep(0.1)
+            if cancel.progress_cancel:
+                msg = f"Cancelled {dest.name} mid-download"
+                log.error(msg)
+                return msg
+            return download_file(url, dest, hash, retries, net_retries - 1)
         msg = f"[{type(res).__name__}] Error retrieving {url}"
         log.error(msg)
         return msg

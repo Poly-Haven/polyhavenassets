@@ -2,7 +2,7 @@ import bpy
 import json
 import logging
 import requests
-from ..constants import REQ_HEADERS
+from ..constants import REQ_HEADERS, REQ_TIMEOUT
 from ..utils.abspath import abspath
 from ..utils.early_access import early_access
 from ..utils.get_asset_lib import get_asset_lib
@@ -60,7 +60,7 @@ def get_asset_list(asset_type="all", force=False):
     verify_ssl = not bpy.context.preferences.addons[base_package].preferences.disable_ssl_verify
     log.debug(f"Getting asset list from {url}")
     try:
-        res = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl)
+        res = requests.get(url, headers=REQ_HEADERS, verify=verify_ssl, timeout=REQ_TIMEOUT)
     except Exception as e:
         msg = f"[{type(e).__name__}] Error retrieving {url}"
         log.error(msg)
