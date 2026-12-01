@@ -1,6 +1,8 @@
 r"""A local stand-in for the Poly Haven API and file hosts, for the bulk download tests. Pure Python.
 
-Serves, on 127.0.0.1: /assets (the asset list), /files/<slug>, /dl/<path> (files, with Range) and /thumb/<slug>.webp.
+Serves, on 127.0.0.1: /assets (the asset list), /files/<slug>, /dl/<path> (files, with Range), /thumb/<slug>.webp and
+/milestones (Remote.milestones, 404 while it is None, after Remote.milestones_delay seconds, or one byte every
+Remote.milestones_trickle seconds).
 Built from real assets of a read-only library (env PHA_TEST_LIBRARY, default C:\tmp\phassets): their info.json gives the
 asset-list entry and the real /files structure; the 1K files and the .blend are the real local files (so a background
 Blender can really build an asset from them), every other resolution is synthetic bytes of a small deterministic size.
@@ -41,6 +43,9 @@ class Remote:
     def __init__(self, slugs=ALL):
         self.fail, self.gone, self.slow, self.hits, self.ranges = set(), set(), {}, {}, {}
         self.assets, self.files, self.blobs = {}, {}, {}  # blobs: path -> bytes or Path
+        self.milestones = None  # the /milestones answer
+        self.milestones_delay = 0  # seconds before it is sent
+        self.milestones_trickle = 0  # seconds between the bytes of it, when not 0
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.httpd = _Server(("127.0.0.1", 0), _Handler)
@@ -149,6 +154,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _trickle(self, body, pause):
+        """A 200 whose body arrives one byte at a time: every read is quick, the whole takes minutes."""
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        for i in range(len(body)):
+            self.wfile.write(body[i : i + 1])
+            self.wfile.flush()
+            if self.server.remote.stop.wait(pause):
+                return
+
     def do_GET(self):
         r = self.server.remote
         path = self.path.split("?")[0]
@@ -160,6 +177,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(404)
         if path == "/assets":
             return self._send(200, json.dumps(r.assets).encode())
+        if path == "/milestones":
+            if r.milestones_trickle and r.milestones is not None:
+                return self._trickle(json.dumps(r.milestones).encode(), r.milestones_trickle)
+            time.sleep(r.milestones_delay)
+            return self._send(200, json.dumps(r.milestones).encode()) if r.milestones is not None else self._send(404)
         if path.startswith("/files/"):
             files = r.files.get(path[len("/files/"):])
             return self._send(200, json.dumps(files).encode()) if files else self._send(404)

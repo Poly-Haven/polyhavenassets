@@ -86,6 +86,55 @@ def draw_news(layout, context, news_item):
             log.warning(f"News button target '{target}' is not a URL or a known operator; skipping button")
 
 
+# template_icon draws a preview 4 px in from each side of its scale x 20 px square: 64 px at UI scale 1
+RING_SCALE = 3.6
+
+
+VAULTS_URL = "https://polyhaven.com/vaults"
+
+
+def _layout_has(name):
+    """Whether this Blender's UILayout has a method (link: 5.2+, label_multiline: 5.3+, label_markdown: only some 5.3
+    builds, so the version says nothing). hasattr on the class says no to all, they are only in its RNA."""
+    return name in bpy.types.UILayout.bl_rna.functions
+
+
+def draw_milestone_ring(layout, context, ring):
+    """The funding milestone ring (an image made when the fetch finished, see utils/milestone_ring.py) with four
+    lines beside it (a title, the next goal, how far off it is, what it unlocks). Reads only what the fetch left in
+    ephemeral."""
+    # A split whose first column is the ring's square, not a row: in a row a long goal name takes width from the
+    # image's slot and shrinks it. The panel's layout is the region less 9 px each side, and align=True leaves no gap
+    # between the columns, so the labels get the rest of the width.
+    # The UI scale itself: dpi_factor() also multiplies in the line width, which doubles it again at scale 2
+    layout.separator(type="LINE")
+    dpi = bpy.context.preferences.system.ui_scale or 1.0  # 0 in background mode
+    slot = RING_SCALE * 20 * dpi
+    split = layout.split(factor=min(0.5, slot / max(1, context.region.width - 18 * dpi)), align=True)
+    split.template_icon(icon_value=ring["icon_id"], scale=RING_SCALE)
+    goal, headline, unlock = ring["lines"]
+    link = ring.get("link")
+    col = split.column(align=True)
+    col.label(text="Poly Haven Roadmap")
+    if not link:
+        col.label(text=f"Next: {goal}")
+    elif _layout_has("label_markdown"):
+        col.label_markdown(text=f"Next: [{goal}]({link})")
+    else:
+        col.operator("wm.url_open", text=goal).url = link
+    if _layout_has("label_markdown"):
+        col.label_markdown(text=f"### **{headline}**")
+        row = col.row()
+        row.active = False
+        head, _, word = unlock.rpartition(" ")
+        row.label_markdown(text=f"{head} [{word}]({VAULTS_URL})")
+    else:
+        col.label(text=headline)
+        row = col.row()
+        row.active = False
+        row.label(text=unlock)
+
+
 class PHA_PT_sidebar(bpy.types.Panel):
 
     bl_label = "Poly Haven"
@@ -139,29 +188,33 @@ class PHA_PT_sidebar(bpy.types.Panel):
             for region in context.area.regions:
                 if region.type == "TOOLS":
                     sidebar_width = region.width / dpi_factor()
-            paragraph(
-                "Everything in this library is free and CC0, funded mostly by our patrons on Patreon.",
-                sidebar_width,
-                col,
-            )
-            paragraph(
+            n = ephemeral.ea_assets
+            for text in (
+                "Everything in this library is free and CC0, funded by people like you on Patreon.",
                 (
-                    "When we reach 5,000 patrons we'll stop selling this add-on and make it free for everyone. "
-                    "If it saves you time, you can help us get there :)"
+                    f"Donate $3 to get early access to {n:,} more assets before anyone else."
+                    if n
+                    else "Donate $3 to get early access to more assets before anyone else."
                 ),
-                sidebar_width,
-                col,
-            )
+            ):
+                if _layout_has("label_multiline"):
+                    col.separator()
+                    col.label_multiline(text=text, alignment="CENTER")
+                else:
+                    paragraph(text, sidebar_width, col)
             col.separator()
             row = col.row()
             row.scale_y = 1.5
-            row.operator("wm.url_open", text="Support us on Patreon", icon_value=i["heart"].icon_id).url = (
-                patreon_url("sidebar")
+            row.operator("wm.url_open", text="Support us on Patreon", icon_value=i["heart"].icon_id).url = patreon_url(
+                "sidebar"
             )
-            col.operator("pha.hide_support_box", text="Already a patron? Hide this")
+            col.operator("pha.hide_support_box", text="Already a patron? Hide this", emboss=False)
             col.separator()
 
         addon_updater_ops.update_notice_box_ui(self, context)
 
         if ephemeral.news_item:
             draw_news(layout, context, ephemeral.news_item)
+
+        if ephemeral.milestone_ring:
+            draw_milestone_ring(layout, context, ephemeral.milestone_ring)

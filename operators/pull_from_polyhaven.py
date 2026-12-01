@@ -6,7 +6,7 @@ import subprocess
 from shutil import copy as copy_file
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from time import sleep
+from time import monotonic, sleep
 from ..constants import REQ_HEADERS
 from .. import ephemeral
 from ..utils.download_file import download_file
@@ -14,10 +14,13 @@ from ..utils.get_asset_lib import get_asset_lib
 from ..utils.get_asset_list import get_asset_list
 from ..utils.abspath import abspath
 from ..utils.asset_paths import asset_dir
-from ..utils import live_jobs, progress
+from ..utils import http_pool, live_jobs, milestones, progress
+from .. import icons
 from .. import __package__ as base_package
 
 log = logging.getLogger(__name__)
+
+MILESTONES_BUDGET = 5  # seconds from the start of a fetch that the funding milestones may hold it up, in all
 
 
 def update_asset(context, slug, info, lib_dir, revalidate, dry_run=False):
@@ -207,6 +210,22 @@ def make_hdr_blend(hdr_file, slug, info, thumbnail_file):
     )
 
 
+def show_milestone_ring(ring, ea_assets=None):
+    """MAIN THREAD. Put the ring a fetch prepared (utils/milestones.py: (lines, pixels, link), or None for nothing to
+    show) and the early access count in the asset browser sidebar, which only reads ephemeral."""
+    ephemeral.ea_assets = ea_assets
+    if ring is None:
+        ephemeral.milestone_ring = None
+        icons.clear_ring()
+    else:
+        lines, pixels, link = ring
+        ephemeral.milestone_ring = {"icon_id": icons.set_ring(pixels), "lines": lines, "link": link}
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "FILE_BROWSER":
+                area.tag_redraw()
+
+
 class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
     bl_idname = "pha.pull_from_polyhaven"
     bl_label = "Fetch assets from polyhaven.com"
@@ -222,6 +241,8 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
     recently_downloaded = []
     _timer = None
     th = None
+    milestone_ring = None
+    ea_assets = None
 
     @classmethod
     def poll(self, context):
@@ -251,6 +272,10 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
                 except RuntimeError:
                     # Context has changed
                     pass
+                try:
+                    show_milestone_ring(self.milestone_ring, self.ea_assets)
+                except Exception as e:
+                    log.error(f"[{type(e).__name__}] Could not show the milestone ring: {e}")
                 return {"FINISHED"}
 
         return {"PASS_THROUGH"}
@@ -258,7 +283,15 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
     def execute(self, context):
         import threading
 
-        def long_task(self, assets, asset_lib):
+        self.milestone_ring = self.ea_assets = None  # a repeated run must not show the last run's ring
+
+        def milestones_task(holder, ring_icon):
+            try:  # never lets the milestones fail the fetch
+                holder["ring"], holder["ea"] = milestones.prepare(ring_icon)
+            except Exception as e:
+                log.error(f"[{type(e).__name__}] Could not prepare the milestone ring: {e}")
+
+        def long_task(self, assets, asset_lib, ring_job):
             assets_to_fetch = {}
             progress.init(context, 1, word="Checking...")
             for slug, asset in assets.items():
@@ -293,6 +326,14 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
                     break
                 sleep(0.5)
 
+            try:  # the milestones ran alongside; one that is not done by the deadline is dropped, whenever it ends
+                ring_thread, holder, deadline = ring_job
+                ring_thread.join(timeout=max(0, deadline - monotonic()))
+                if not ring_thread.is_alive():
+                    self.milestone_ring, self.ea_assets = holder["ring"], holder["ea"]
+            except Exception as e:
+                log.error(f"[{type(e).__name__}] Could not collect the milestone ring: {e}")
+
         asset_lib = get_asset_lib(context)
         if asset_lib is None:
             self.report(
@@ -325,7 +366,14 @@ class PHA_OT_pull_from_polyhaven(bpy.types.Operator):
             default_catalog_file = Path(__file__).parents[1] / "blender_assets.cats.txt"
             copy_file(default_catalog_file, catalog_file)
 
-        self.th = threading.Thread(target=long_task, args=(self, assets, asset_lib))
+        http_pool.refresh_verify()  # the milestones thread's request reuses the SSL preference read here
+        holder = {"ring": None, "ea": None}
+        deadline = monotonic() + MILESTONES_BUDGET
+        ring_thread = threading.Thread(
+            target=milestones_task, args=(holder, icons.icon_pixels("polyhaven")), daemon=True
+        )
+        ring_thread.start()
+        self.th = threading.Thread(target=long_task, args=(self, assets, asset_lib, (ring_thread, holder, deadline)))
 
         self.th.start()
 

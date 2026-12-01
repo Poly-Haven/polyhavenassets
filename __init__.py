@@ -202,6 +202,7 @@ def unregister():
     download_stream.cancel_all()
     progress.reset_all()
     addon_updater_ops.unregister()
+    ephemeral.milestone_ring = None  # its icon dies with the previews; enabling again reuses this module, state and all
     icons.previews_unregister()
 
     bpy.app.handlers.load_post.remove(hand_check_new_assets)

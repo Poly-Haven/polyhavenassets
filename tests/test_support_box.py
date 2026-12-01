@@ -27,6 +27,11 @@ class Rec(FakeLayout):
     def _child(self):
         return Rec(self.log, self.headers, self.pointers, self.uses, ops=self.ops)
 
+    def __setattr__(self, name, value):
+        if name == "active":  # a dimmed row, recorded where it was set
+            self.log.append(("set_active", (value,), {}))
+        super().__setattr__(name, value)
+
     def operator(self, idname, **kwargs):
         child = super().__getattr__("operator")(idname, **kwargs)
         self.ops.append((idname, kwargs, child))
@@ -47,7 +52,7 @@ def draw_sidebar(width=300):
 
 
 def texts(layout):
-    return [kw.get("text") for name, args, kw in layout.log if name == "label"]
+    return [kw.get("text") for name, args, kw in layout.log if name in ("label", "label_multiline")]
 
 
 def buttons(layout):
@@ -59,26 +64,76 @@ def test_box():
     sidebar = fixtures.addon_module("ui.PT_sidebar")
     support_box = fixtures.addon_module("utils.support_box")
     TMP.mkdir(parents=True, exist_ok=True)
-    saved = (sidebar.early_access, support_box.HIDDEN_FILE, support_box._hidden)
+    ephemeral = fixtures.addon_module("ephemeral")
+    saved = (
+        sidebar.early_access, support_box.HIDDEN_FILE, support_box._hidden, ephemeral.ea_assets, sidebar._layout_has
+    )
     try:
         support_box.HIDDEN_FILE = str(TMP / "data" / "support_box_hidden")
         shutil.rmtree(TMP / "data", ignore_errors=True)
         support_box._hidden = None
 
         sidebar.early_access = False
+        ephemeral.ea_assets = None
         layout = draw_sidebar()
         shown = " ".join(texts(layout))
-        check("Everything in this library is free and CC0, funded mostly by our patrons" in shown, "no early access: the first paragraph is drawn", shown)
-        check("we'll stop selling this add-on" in shown and "5,000 patrons" in shown, "no early access: the second paragraph is drawn", shown)
-        check("downloaded this add-on for free" not in shown, "the old text is gone")
+        first = "Everything in this library is free and CC0, funded by people like you on Patreon."
+        check(first in shown, "no early access: the first paragraph is drawn", shown)
+        more = "Donate $3 to get early access to more assets before anyone else."
+        check(more in shown, "no count yet: the sentence says more", shown)
+        check(
+            "we'll stop selling this add-on" not in shown and "funded mostly by our patrons" not in shown,
+            "the old text is gone",
+        )
         found = buttons(layout)
         check(set(found) == {"Support us on Patreon", "Already a patron? Hide this"}, "no early access: the two buttons", str(list(found)))
         check(found["Support us on Patreon"][0] == "wm.url_open" and found["Support us on Patreon"][1].url.startswith("https://www.patreon.com/polyhaven/overview"), "the Patreon button opens the Patreon page")
         check(found["Already a patron? Hide this"][0] == "pha.hide_support_box", "the hide button runs pha.hide_support_box")
+        kwargs = {kw.get("text"): kw for idname, kw, child in layout.ops}
+        check(kwargs["Already a patron? Hide this"].get("emboss") is False, "the hide button is flat")
+        check("emboss" not in kwargs["Support us on Patreon"], "the Patreon button keeps its look")
 
         sidebar.early_access = True
         layout = draw_sidebar()
         check(not buttons(layout) and not texts(layout), "early access: nothing is drawn", str(layout.summary()))
+
+        # The second paragraph's count comes from the /milestones response; both ways of drawing the paragraphs
+        sidebar.early_access = False
+        first = "Everything in this library is free and CC0, funded by people like you on Patreon."
+        for count, second in [
+            (17, "Donate $3 to get early access to 17 more assets before anyone else."),
+            (1234, "Donate $3 to get early access to 1,234 more assets before anyone else."),
+            (None, "Donate $3 to get early access to more assets before anyone else."),
+        ]:
+            ephemeral.ea_assets = count
+            sidebar._layout_has = lambda name: name == "label_multiline"
+            layout = draw_sidebar()
+            multi = [k for name, a, k in layout.log if name == "label_multiline"]
+            check(
+                multi == [{"text": first, "alignment": "CENTER"}, {"text": second, "alignment": "CENTER"}],
+                f"count {count}, label_multiline: the two paragraphs, centred",
+                str(multi),
+            )
+            check(
+                not [1 for name, a, k in layout.log if name == "label"],
+                f"count {count}, label_multiline: paragraph() is not used",
+            )
+            sidebar._layout_has = lambda name: False
+            layout = draw_sidebar()
+            want = Rec()
+            col = want.column()
+            width = 300 / sidebar.dpi_factor()
+            sidebar.paragraph(first, width, col)
+            sidebar.paragraph(second, width, col)
+            check(
+                texts(layout) == texts(want) and texts(want),
+                f"count {count}, no label_multiline: the paragraph() lines",
+                str(texts(layout)),
+            )
+            check(
+                not [1 for name, a, k in layout.log if name == "label_multiline"], f"count {count}: no label_multiline"
+            )
+        sidebar._layout_has = saved[4]
 
         # The hide operator
         op = bpy.types.PHA_OT_hide_support_box
@@ -98,7 +153,8 @@ def test_box():
         check(not support_box.is_hidden() and buttons(draw_sidebar()), "deleting the marker file brings the box back")
 
     finally:
-        sidebar.early_access, support_box.HIDDEN_FILE, support_box._hidden = saved
+        sidebar.early_access, support_box.HIDDEN_FILE, support_box._hidden = saved[:3]
+        ephemeral.ea_assets, sidebar._layout_has = saved[3:]
         shutil.rmtree(TMP / "data", ignore_errors=True)
 
 
