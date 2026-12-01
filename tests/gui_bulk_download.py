@@ -220,8 +220,9 @@ def screen_pixels():
 
 
 def find_blue_button():
-    """(x, y, width) of the dialog's blue confirm button in window pixels (origin bottom left), from a screenshot: the widest
-    bar of "selected blue" pixels at least 120 wide (the button, even on a build that draws it narrow). None when there is none."""
+    """(x, y, width) of the dialog's blue confirm button in window pixels (origin bottom left), from a screenshot: the
+    lowest bar of "selected blue" pixels at least 120 wide (the button, even on a build that draws it narrow). None when
+    there is none."""
     import numpy as np
 
     px = screen_pixels()
@@ -249,9 +250,9 @@ def find_blue_button():
 
 
 def find_select_all():
-    """(x, y) of the dialog's Select all button, in window pixels (origin bottom left): the dialog is not where one build
-    puts it on another, so it is read off a screenshot. The button is 30 px above the blue confirm button's middle row,
-    which is where its grey starts, 80 px wide. None when it is not there."""
+    """(x, y) of the dialog's Select all button, in window pixels (origin bottom left): the dialog is not where one
+    build puts it on another, so it is read off a screenshot. The button is 30 px above the blue confirm button's middle
+    row, where its grey starts, 80 px wide. None when it is not there."""
     import numpy as np
 
     spot = find_blue_button()
