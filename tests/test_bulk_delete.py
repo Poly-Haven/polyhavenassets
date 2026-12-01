@@ -497,13 +497,14 @@ def test_open_file_warning():
 def test_switch_after_delete():
     """A texture appended at 1K, with 2K and 4K files: after deleting 4K, the switch to 1K and 2K works offline and 4K
     asks for a download (stubbed) instead of failing."""
-    fixtures_lib = Path(r"E:\pha_tests\library")
+    fixtures_lib = fixtures.WORK / "library"
     work = WORK / "switch_lib"
     assert WORK in work.parents
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     slug = fixtures.TEXTURE
+    fixtures.setup_library(slug)  # the fixture copy may not exist yet in a fresh work folder
     shutil.copytree(fixtures_lib / slug, work / slug)
     info = json.loads((work / slug / "info.json").read_text())
     include4 = info["files"]["blend"]["4k"]["blend"]["include"]

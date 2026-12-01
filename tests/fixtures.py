@@ -9,6 +9,7 @@ import importlib
 import os
 import shutil
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -68,10 +69,12 @@ def finish():
 def run(*test_functions):
     """Run each test function, turning an exception into a failure instead of aborting the rest."""
     for fn in test_functions:
+        started = time.monotonic()
         try:
             fn()
         except Exception:
             check(False, f"{fn.__name__} raised", traceback.format_exc())
+        print(f"TIME {time.monotonic() - started:6.1f} s {fn.__name__}")  # where a file's time goes, for the logs
     finish()
 
 
