@@ -1,4 +1,5 @@
-r"""Fetch and Revalidate against a server that answers 200, sends part of the body and goes quiet without closing (#154).
+r"""Fetch and Revalidate against a server that answers 200, sends part of the body and goes quiet without closing
+(#154).
 Headless, offline: tests/bulk_remote.py stands in for the API and for both image hosts (cdn.polyhaven.com is one local
 server, cdn.polyhaven.org another). The timeouts are patched down to half a second so each case takes about a second.
 """
@@ -85,7 +86,7 @@ def test_stalled_thumbnail_falls_back_to_org():
         error, result = update(lib, slug)
         took = time.monotonic() - t
         check(error is None and result == slug, "a thumbnail stalled on .com is fetched from .org", f"{error} {result}")
-        check(HOSTS["a"].hits[thumb(slug)] == 2, "the stalled host got the first try and one retry", str(HOSTS["a"].hits))
+        check(HOSTS["a"].hits[thumb(slug)] == 2, "the stalled host got a try and a retry", str(HOSTS["a"].hits))
         check(HOSTS["b"].hits.get(thumb(slug)) == 1, "the fallback host was asked once", str(HOSTS["b"].hits))
         check(took < 6, "bounded", f"{took:.1f} s")
     finally:
