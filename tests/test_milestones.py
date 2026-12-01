@@ -774,17 +774,17 @@ def test_sidebar():
             "without label_markdown: plain labels",
         )
 
-        # The goal: "Next: " plus plain text, or a markdown link, else a url_open button with just the name (layout.link
+        # The goal: "Next: " plus plain text, or a markdown link, else a url_open button labelled Next: and the name (layout.link
         # is not used, whatever this Blender has)
         url = "https://polyhaven.com/vaults/beach"
         for name, available in [("link method", has_func(link=True)), ("no link method", has_func())]:
             sidebar._layout_has = available
             ephemeral.milestone_ring = dict(ring, link=url)
             layout = draw_sidebar()
-            found = [(idname, child) for idname, kw, child in layout.ops if kw.get("text") == "Beach Vault"]
+            found = [(idname, child) for idname, kw, child in layout.ops if kw.get("text") == "Next: Beach Vault"]
             check(
                 len(found) == 1 and found[0][0] == "wm.url_open" and found[0][1].url == url,
-                f"{name}: a wm.url_open button with the goal name and the url",
+                f"{name}: a wm.url_open button labelled Next: and the goal name, with the url",
                 str(layout.summary()),
             )
             check(

@@ -121,7 +121,7 @@ def draw_milestone_ring(layout, context, ring):
     elif _layout_has("label_markdown"):
         col.label_markdown(text=f"Next: [{goal}]({link})")
     else:
-        col.operator("wm.url_open", text=goal).url = link
+        col.operator("wm.url_open", text=f"Next: {goal}").url = link
     if _layout_has("label_markdown"):
         col.label_markdown(text=f"### **{headline}**")
         row = col.row()
