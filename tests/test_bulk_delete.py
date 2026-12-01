@@ -562,10 +562,7 @@ def test_switch_after_delete():
 
 
 class FakeLayout:
-    """Stands in for a UILayout and records what is asked of it. panel() gives (header, body) like Blender; body is
-    None when the panel id is in `closed`."""
-
-    closed = set()
+    """Stands in for a UILayout and records what is asked of it: every call is recorded and returns a child."""
 
     def __init__(self, log=None, tag="root"):
         self.log = [] if log is None else log
@@ -578,9 +575,6 @@ class FakeLayout:
             raise AttributeError(name)
 
         def call(*args, **kwargs):
-            if name == "panel":
-                self.log.append((self.tag, "panel", args, kwargs))
-                return FakeLayout(self.log, "header"), None if args[0] in FakeLayout.closed else FakeLayout(self.log, "body")
             child = FakeLayout(self.log, name if name in ("box", "column", "row", "split") else self.tag)
             self.log.append((self.tag, name, args, kwargs))
             return child
@@ -602,16 +596,20 @@ def test_panel_draw():
     entry = next((x for x in prefs if x.name.lower() == "poly haven"), None) or prefs.new(name="Poly Haven", directory=str(path))
     entry.path = str(path)
     ctx = bpy.context
-    FakeLayout.closed = {ui.PANEL_ID}
+    check(state.section_open is False, "the section starts collapsed")
     layout = FakeLayout()
     ui.draw_bulk_delete(layout, ctx)
-    check(layout.texts() == ["Bulk Delete Files"] and not any(n == "box" for t, n, a, k in layout.log), "collapsed: only the header is drawn")
-    FakeLayout.closed = set()
+    names = [n for t, n, a, k in layout.log]
+    header = [k for t, n, a, k in layout.log if n == "prop"]
+    check(names == ["box", "row", "prop"], "collapsed: only the header row is drawn in the box", str(names))
+    check(header and header[0]["text"] == "Bulk Delete Files" and header[0]["icon"] == "RIGHTARROW", "collapsed: right arrow")
+    state.section_open = True
     layout = FakeLayout()
     ui.draw_bulk_delete(layout, ctx)
+    header = [(a, k) for t, n, a, k in layout.log if n == "prop"][0]
+    check(header[0][1] == "section_open" and header[1]["icon"] == "DOWNARROW_HLT", "open: down arrow on the toggle")
     check(any(n == "box" for t, n, a, k in layout.log), "the contents sit inside layout.box()")
-    check(any(t == "body" and n == "box" for t, n, a, k in layout.log), "the box is in the panel body")
-    check("Bulk Delete Files" in layout.texts() and ui.HELP in layout.texts(), "header and help text")
+    check(ui.HELP in layout.texts(), "help text")
     scan_btn = [k for t, n, a, k in layout.log if n == "operator" and a[0] == "pha.bulk_delete_scan"]
     check(scan_btn and scan_btn[0]["text"] == "Scan Library" and "Not scanned yet" in layout.texts(), "before a scan: Scan Library, Not scanned yet")
     check(any(n == "template_list" for t, n, a, k in layout.log), "the list is drawn (empty) before a scan")

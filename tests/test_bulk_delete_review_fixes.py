@@ -87,8 +87,6 @@ class Rec:
 
         def call(*args, **kwargs):
             self.log.append((name, args, kwargs, self.enabled))
-            if name == "panel":
-                return Rec(self.log, self.enabled), Rec(self.log, self.enabled)
             return Rec(self.log, self.enabled)
 
         return call
@@ -102,6 +100,7 @@ def scanned_state(path, delete=()):
     state = bpy.context.window_manager.pha_props.bulk_delete
     m["bulk_state"].clear(state)
     state.scanned_at = 0
+    state.section_open = True  # the section's contents are only drawn while it is open
     state.delete_resolutions = set(delete)
     result = m["bulk_delete"].run_scan(path, None)
     m["ops"].fill_state(state, result)

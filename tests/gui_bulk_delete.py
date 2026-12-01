@@ -158,7 +158,8 @@ def scenario():
         log("no PHA_GUI_HEADER: panel left collapsed, calibration run")
         return
     yield from do_click(*HEADER_AT)
-    yield 0.5
+    click(40, 800)  # off the header, so its tooltip is not in the screenshots
+    yield 0.8
     screenshot("real_bulk_delete_before_scan")
 
     # --- scan

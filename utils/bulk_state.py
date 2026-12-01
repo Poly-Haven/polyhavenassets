@@ -467,6 +467,9 @@ class PHABulkState(bpy.types.PropertyGroup):
         get=_get_select_all,
         set=_set_select_all,
     )
+    section_open: bpy.props.BoolProperty(  # noqa: F821  (Bulk Delete section in the preferences; session only)
+        name="Bulk Delete Files", description="Show or hide the Bulk Delete Files section", default=False
+    )
     scanned_at: bpy.props.IntProperty(default=0, options={"HIDDEN"})  # noqa: F821  (epoch seconds: a float property is 32-bit and rounds them to 2 minutes)
 
 

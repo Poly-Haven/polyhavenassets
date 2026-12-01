@@ -16,7 +16,6 @@ from ..operators import bulk_delete as ops
 from ..utils import bulk_state
 from . import UL_bulk_assets, bulk_common
 
-PANEL_ID = "pha_bulk_delete"
 HELP = "Free disk space by deleting downloaded resolutions you no longer need. 1K files are always kept."
 RES_TOGGLES = (("del_2k", "2K"), ("del_4k", "4K"), ("del_8k", "8K"), ("del_16k", "16K"), ("del_above_16k", "Above 16K"))
 
@@ -34,16 +33,23 @@ def age_text(stamp):
 
 def draw_bulk_delete(layout, context):
     """The collapsible panel, drawn in the add-on preferences. Reads only; the list is filled by the scan button."""
-    header, body = layout.panel(PANEL_ID, default_closed=True)
-    header.label(text="Bulk Delete Files")
-    if body is None:
+    box = layout.box()
+    state = context.window_manager.pha_props.bulk_delete
+    row = box.row()
+    row.alignment = "LEFT"
+    row.prop(
+        state,
+        "section_open",
+        text="Bulk Delete Files",
+        icon="DOWNARROW_HLT" if state.section_open else "RIGHTARROW",
+        emboss=False,
+    )
+    if not state.section_open:
         return
-    box = body.box()
     lib_dir, error = ops.library_dir(context)
     if lib_dir is None:
         box.label(text=error, icon="ERROR")
         return
-    state = context.window_manager.pha_props.bulk_delete
     scanned = state.scanned_at != 0
     box.label(text=HELP)
 
@@ -58,7 +64,9 @@ def draw_bulk_delete(layout, context):
     if changed:
         box.label(text=ops.LIBRARY_CHANGED, icon="ERROR")  # only the Scan button stays usable
     body_col = box.column()
-    body_col.enabled = scanned and not changed  # before a scan (or after the library changed) the rest is drawn disabled
+    body_col.enabled = (
+        scanned and not changed
+    )  # before a scan (or after the library changed) the rest is drawn disabled
 
     split = body_col.split(factor=0.14)
     split.label(text="Delete")
@@ -98,7 +106,9 @@ def draw_bulk_delete(layout, context):
         + (f" (+{s.unknown:,} unknown)" if s.unknown else "")
     )
     if scanned and ops.scan_info["unknown"]:
-        body_col.label(text=f"{ops.scan_info['unknown']:,} assets cannot be deleted from: their file sizes are unknown. Fetch them to refresh.")
+        body_col.label(
+            text=f"{ops.scan_info['unknown']:,} assets cannot be deleted from: their file sizes are unknown. Fetch them to refresh."
+        )
     if ops.last_report:
         body_col.label(text=ops.last_report)
 
