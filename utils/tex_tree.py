@@ -434,7 +434,7 @@ def _box_kind(info):
             and (transform.vector_type, transform.convert_from, transform.convert_to) == ("VECTOR", "WORLD", "OBJECT")
             and coords.type == "NEW_GEOMETRY"
             and fed_by(mul.inputs[0], transform, "Vector")
-            and fed_by(transform.inputs[0], coords, "Position")
+            and fed_by(transform.inputs["Vector"], coords, "Position")
             else None
         )
     bump = nodes.get(ROLE_BOX_BUMP)

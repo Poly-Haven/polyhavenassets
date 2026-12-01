@@ -117,7 +117,7 @@ def test_chain_and_images():
     check(info.projection == t.WORLD_BOX, "analysis reads World Box back")
     geo, transform, mul = nodes["PH Box Coords"], nodes["PH Box Transform"], nodes["PH Box Multiply"]
     check(geo.type == "NEW_GEOMETRY" and transform.type == "VECT_TRANSFORM" and (transform.vector_type, transform.convert_from, transform.convert_to) == ("VECTOR", "WORLD", "OBJECT"), "World: Geometry -> Vector Transform (vector, world to object)")
-    check(transform.inputs[0].links[0].from_socket.identifier == "Position" and mul.inputs[0].links[0].from_node == transform, "World: Position -> transform -> Multiply")
+    check(transform.inputs["Vector"].links[0].from_socket.identifier == "Position" and mul.inputs[0].links[0].from_node == transform, "World: Position -> transform -> Multiply")
     check(kept <= {n.name for n in nodes} and close(c.get_value(material, t.SIZE), size) and close(c.get_value(material, t.BOX_BLEND), blend), "Object to World keeps the rest, size and blend")
     check(len([n for n in nodes if n.get(t.TAG) == t.ROLE_BOX_COORDS]) == 1 and len([n for n in nodes if n.name.startswith("PH Box Coords")]) == 1, "no duplicate coordinate nodes")
     check(c.set_value(material, t.PROJECTION, t.BOX) and "PH Box Transform" not in nodes and nodes["PH Box Coords"].type == "TEX_COORD", "World back to Box removes the transform")
@@ -331,7 +331,7 @@ def test_not_as_expected():
     edit("image set back to flat", lambda m, n, l: setattr(next(x for x in n if x.type == "TEX_IMAGE"), "projection", "FLAT"))
     edit("bump height cut", lambda m, n, l: l.remove(n["PH Box Bump"].inputs["Height"].links[0]))
     edit("transform direction changed", lambda m, n, l: setattr(n["PH Box Transform"], "vector_type", "POINT"), world=True)
-    edit("transform unlinked", lambda m, n, l: l.remove(n["PH Box Transform"].inputs[0].links[0]), world=True)
+    edit("transform unlinked", lambda m, n, l: l.remove(n["PH Box Transform"].inputs["Vector"].links[0]), world=True)
     # the user relinks the bump away from the BSDF Normal and puts something else there: surface mode edited by hand
     m = boxed("normaltaken")
     bsdf = next(x for x in m.node_tree.nodes if x.type == "BSDF_PRINCIPLED")

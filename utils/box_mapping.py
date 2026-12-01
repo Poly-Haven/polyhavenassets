@@ -81,7 +81,7 @@ def _build_coords(info, kind):
     transform = _new(nodes, "ShaderNodeVectorTransform", ROLE_BOX_TRANSFORM, mapping, 640, 60)
     transform.vector_type = "VECTOR"  # a direction: no translation, so the position stays world-anchored
     transform.convert_from, transform.convert_to = "WORLD", "OBJECT"
-    links.new(coords.outputs["Position"], transform.inputs[0])
+    links.new(coords.outputs["Position"], transform.inputs["Vector"])  # not [0]: 5.3 put LightIndex first
     links.new(transform.outputs[0], mul.inputs[0])
     info.box_nodes[ROLE_BOX_COORDS], info.box_nodes[ROLE_BOX_TRANSFORM] = coords, transform
 
