@@ -204,9 +204,8 @@ def click(x, y):
     yield 0.5
 
 
-def find_blue_button():
-    """(x, y, width) of the dialog's blue confirm button in window pixels (origin bottom left), from a screenshot: the widest
-    run of 'selected blue' pixels. None when there is none."""
+def screen_pixels():
+    """The window's pixels from a screenshot, an array (height, width, 3) of 0 to 255 with the origin bottom left."""
     import numpy as np
 
     path = WORK / "probe.png"
@@ -215,26 +214,55 @@ def find_blue_button():
     img = bpy.data.images.load(str(path))
     try:
         w, h = img.size
-        px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[:, :, :3] * 255
+        return np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[:, :, :3] * 255
     finally:
         bpy.data.images.remove(img)
+
+
+def find_blue_button():
+    """(x, y, width) of the dialog's blue confirm button in window pixels (origin bottom left), from a screenshot: the widest
+    bar of "selected blue" pixels at least 120 wide (the button, even on a build that draws it narrow). None when there is none."""
+    import numpy as np
+
+    px = screen_pixels()
+    h = px.shape[0]
     blue = (abs(px[:, :, 0] - 71) < 22) & (abs(px[:, :, 1] - 114) < 22) & (abs(px[:, :, 2] - 179) < 22)
     found = []  # (y, run length, centre x) of every row with a long blue run
     for y in range(h):
         row = blue[y]
-        if row.sum() < 250:
+        if row.sum() < 120:
             continue
         xs = np.flatnonzero(row)
         run = max(np.split(xs, np.flatnonzero(np.diff(xs) > 1) + 1), key=len)
-        if len(run) >= 250:
+        if len(run) >= 120:
             found.append((y, len(run), int(run[0] + run[-1]) // 2))
     if not found:
         return None
+    # the button is the lowest blue bar: it is half the dialog wide on 4.5 to 5.3 alpha and a fixed narrow one, right
+    # aligned, on 5.3 final, where it is not wider than the selected tabs and the header above it
+    found = [f for f in found if f[0] <= min(g[0] for g in found) + 30]
     widest = max(f[1] for f in found)
     rows = sorted(f for f in found if f[1] >= widest - 4)
     mid = rows[len(rows) // 2]
     best = (mid[2], mid[0], mid[1])
     return best
+
+
+def find_select_all():
+    """(x, y) of the dialog's Select all button, in window pixels (origin bottom left): the dialog is not where one build
+    puts it on another, so it is read off a screenshot. The button is 30 px above the blue confirm button's middle row,
+    which is where its grey starts, 80 px wide. None when it is not there."""
+    import numpy as np
+
+    spot = find_blue_button()
+    if spot is None:
+        return None
+    px = screen_pixels()
+    band = px[spot[1] + 22: spot[1] + 39]  # the button's rows
+    grey = (abs(band - 84) < 3).all(axis=2).any(axis=0)  # a pixel of button grey in any of them (the text breaks a row)
+    xs = np.flatnonzero(grey)
+    runs = [r for r in np.split(xs, np.flatnonzero(np.diff(xs) > 12) + 1) if len(r) and r[-1] - r[0] >= 60]
+    return None if not runs else (int(runs[0][0]) + 40, spot[1] + 30)
 
 
 def click_download(before_click=None):
@@ -456,9 +484,10 @@ def phase_a():
 
     # --- The Select all button under the list (bottom left, in the counts row; read off the 1500x900 screenshot): the same
     # action as the header checkbox, and it reads Deselect all once every listed row is ticked
-    select_all = (58, window().height - 843)
+    select_all = find_select_all()
+    check(select_all is not None, "the Select all button is visible")
     check(not st.select_all, "some listed rows are not ticked yet")
-    yield from click(*select_all)
+    yield from click(*(select_all or (0, 0)))
     check(st.select_all and bs.summary(st).selected == len(match) + len(other), "clicking Select all ticks every listed row, hidden selections stay", str(bs.summary(st).selected))
     yield from refresh_dialog()
     shot("select_all_on")

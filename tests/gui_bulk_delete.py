@@ -27,7 +27,8 @@ TAG = os.environ.get("PHA_GUI_TAG", "{}.{}".format(*bpy.app.version[:2]))
 SHOTS = Path(os.environ.get("PHA_GUI_SHOTS", r"C:\Poly Haven\info\addon_v1.2.4\screenshots"))
 LIB = lib.WORK / "gui_lib"
 LOG = lib.WORK / f"gui_bulk_delete_{TAG}.log"
-OK_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_OK", "177,511").split(","))  # the dialog's Delete button, from its screenshot at 900x1100
+# PHA_GUI_OK: the Delete button's place, screenshot px at 900x1100 (default: found in a screenshot); 0,0: stop before OK
+OK_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_OK", "-1,-1").split(","))
 HEADER_AT = tuple(int(v) for v in os.environ.get("PHA_GUI_HEADER", "242,388").split(","))  # the panel header, screenshot px at 900x1100
 
 lines = []
@@ -86,6 +87,46 @@ def release(x, y_from_top):
     w = window()
     y = w.height - y_from_top
     w.event_simulate(type="LEFTMOUSE", value="RELEASE", x=x, y=y)
+
+
+def find_ok():
+    """(x, y from the top) of the dialog's blue Delete button, found in a screenshot: the dialog sits at the mouse on
+    4.5 to 5.3 alpha and has the button under the mouse (drawn lighter) on 5.3 final. The button is 170 to 205 px wide,
+    so it is the widest blue bar wider than the panel's selected tabs and column header (up to 145 px). PHA_GUI_OK
+    fixes it instead."""
+    if OK_AT != (-1, -1):
+        return OK_AT
+    import numpy as np
+
+    path = lib.WORK / "probe.png"
+    with bpy.context.temp_override(window=window(), screen=window().screen):
+        bpy.ops.screen.screenshot(filepath=str(path))
+    time.sleep(0.3)
+    img = bpy.data.images.load(str(path))
+    try:
+        w, h = img.size
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[:, :, :3] * 255
+    finally:
+        bpy.data.images.remove(img)
+    blue = np.zeros(px.shape[:2], dtype=bool)
+    for r, g, b in ((71, 114, 179), (98, 139, 202)):  # selected, and under the mouse as it is on 5.3 final
+        blue |= (abs(px[:, :, 0] - r) < 12) & (abs(px[:, :, 1] - g) < 12) & (abs(px[:, :, 2] - b) < 12)
+    found = []  # (run length, y, centre x) of every row with a blue run of button width
+    for y in range(h):
+        xs = np.flatnonzero(blue[y])
+        if len(xs) < 160:
+            continue
+        run = max(np.split(xs, np.flatnonzero(np.diff(xs) > 1) + 1), key=len)
+        if len(run) >= 160:
+            found.append((len(run), y, int(run[0] + run[-1]) // 2))
+    check(bool(found), "the Delete button is visible")
+    if not found:
+        return (0, 0)
+    widest = max(f[0] for f in found)
+    rows = sorted(f for f in found if f[0] >= widest - 4)
+    mid = rows[len(rows) // 2]
+    log(f"INFO Delete button found at x {mid[2]}, y {h - mid[1]} from the top")
+    return (mid[2], h - mid[1])
 
 
 def do_click(x, y):
@@ -219,7 +260,7 @@ def scenario():
     if OK_AT == (0, 0):
         log("no PHA_GUI_OK: stopping before OK")
         return
-    yield from do_click(*OK_AT)
+    yield from do_click(*find_ok())
     yield from wait_idle("delete")
     yield 0.8
     yield from wait_idle("rescan")
@@ -261,7 +302,7 @@ def scenario():
         yield 0.8
         plan = ops.pending["plan"]
         total = plan.file_count
-        yield from do_click(*OK_AT)
+        yield from do_click(*find_ok())
         yield 0.7
         props = bpy.context.window_manager.pha_props
         check(props.progress_total > 0, "the delete job is running with progress")
