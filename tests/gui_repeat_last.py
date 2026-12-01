@@ -1,4 +1,5 @@
-"""Repeat Last (Shift+R) after Fetch and after a texture resolution switch that downloads, in a real Blender window.
+"""Repeat Last (Shift+R) after Fetch and after resolution switches (one that downloads, one that does not), and Ctrl+Z
+after those switches, in a real Blender window.
 
 Not part of the headless run. Run it with tests/run.py --gui gui_repeat_last, or inside Blender (do not touch the mouse
 meanwhile; it quits by itself):
@@ -151,13 +152,14 @@ def step_fetch_repeat():
     shift_r()
 
 
-def step_alive(label):
+def step_alive(label, listed=False):
     def run():
         state["alive"] = state.get("alive", 0) + 1
         check(True, f"Blender is still responsive after Shift+R ({label})")
         check(props().progress_total == 0, f"{label}: the status bar is idle again", str(props().progress_total))
-        check(not (last_operator() or "").startswith("PHA_OT_"), f"{label}: no Poly Haven operator is left to repeat",
-              str(last_operator()))
+        if not listed:  # an UNDO-only operator is listed as the last one, but Repeat Last only replays REGISTER ones
+            left = last_operator() or ""
+            check(not left.startswith("PHA_OT_"), f"{label}: no Poly Haven operator is left to repeat", left)
 
     return run
 
@@ -181,30 +183,78 @@ def step_switch():
     other.ui_type = "PROPERTIES"
     state["props_area"] = other
     state["material"] = material
+    bpy.ops.ed.undo_push(message="before the switches")
 
 
 def step_props_tab():
     state["props_area"].spaces.active.context = "MATERIAL"
 
 
-def step_switch_run():
-    slug, material = "white_marble", state["material"]
+def images():
+    material = bpy.data.materials["white_marble"]
+    return [n.image.filepath for n in material.node_tree.nodes if getattr(n, "image", None)]
+
+
+def at_res(res):
+    now = images()
+    return bool(now) and all(f"_{res}." in p for p in now)
+
+
+def switch(res):
     area = browser()
     region = next(r for r in area.regions if r.type == "WINDOW")
     with bpy.context.temp_override(window=window(), screen=window().screen, area=area, region=region,
-                                   pha_target_id=material, material=None):
-        state["ret"] = bpy.ops.pha.resolution_switch("EXEC_DEFAULT", res="2k", asset_id=slug)
-    log(f"INFO resolution_switch returned {state['ret']}, last operator {last_operator()}")
+                                   pha_target_id=bpy.data.materials["white_marble"], material=None):
+        state["ret"] = bpy.ops.pha.resolution_switch("EXEC_DEFAULT", True, res=res, asset_id="white_marble")
+    log(f"INFO resolution_switch {res} returned {state['ret']}, last operator {last_operator()}")
+    state["t0"] = __import__("time").monotonic()
+
+
+def step_switch_download():
+    switch("2k")
     check(state["ret"] == {"RUNNING_MODAL"}, "the switch goes modal (it needs a download)", str(state["ret"]))
-    state["t0"] = __import__("time").monotonic()
 
 
-def step_switch_repeat():
-    """Removes the 2K files again so the repeated switch has to download (and so goes modal) as the first one did."""
-    for path in LIB.rglob("*_2k.*"):
+def step_repeat_after_switch():
+    check(at_res("2k"), "the downloading switch put the 2K files on the material", str(images()))
+    # The 2K files are removed first (and put back afterwards), so a repeated switch would have to download again
+    state["saved"] = {path: path.read_bytes() for path in LIB.rglob("*_2k.*")}
+    for path in state["saved"]:
         path.unlink()
+    state["hits"] = state["remote"].count("/dl/")
+    state["files"] = listing()
     state["t0"] = __import__("time").monotonic()
-    log(f"INFO last operator before Shift+R: {last_operator()}")
+    shift_r(state["props_area"])
+
+
+def step_not_rerun(label):
+    def run():
+        check(state["remote"].count("/dl/") == state["hits"], f"{label}: Shift+R did not run the switch again")
+        check(listing() == state["files"], f"{label}: and changed no files")
+        check(at_res("2k"), f"{label}: the material is still at 2K", str(images()))
+        for path, data in state.pop("saved", {}).items():
+            path.write_bytes(data)
+
+    return run
+
+
+def step_undo(label, was):
+    def run():
+        area = browser()
+        region = next(r for r in area.regions if r.type == "WINDOW")
+        with bpy.context.temp_override(window=window(), screen=window().screen, area=area, region=region):
+            bpy.ops.ed.undo()
+        check(at_res(was), f"{label}: Ctrl+Z put the previous resolution ({was}) back", str(images()))
+
+    return run
+
+
+def step_switch_local():
+    switch("2k")
+    check(state["ret"] == {"FINISHED"}, "a switch to files that are already local finishes at once", str(state["ret"]))
+    check(at_res("2k"), "the local switch put the 2K files on the material", str(images()))
+    state["hits"] = state["remote"].count("/dl/")
+    state["files"] = listing()
     shift_r(state["props_area"])
 
 
@@ -246,10 +296,16 @@ state["steps"] = [
     (2.0, step_alive("after Fetch")),
     (1.0, step_switch),
     (1.0, step_props_tab),
-    (1.0, step_switch_run),
+    (1.0, step_switch_download),
     (1.0, step_fetch_wait),
-    (1.0, step_switch_repeat),
+    (1.0, step_repeat_after_switch),
     (2.0, step_fetch_wait),
-    (2.0, step_alive("after the resolution switch")),
+    (2.0, step_alive("after a downloading switch", listed=True)),
+    (1.0, step_not_rerun("downloading switch")),
+    (1.0, step_undo("downloading switch", "1k")),
+    (1.0, step_switch_local),
+    (2.0, step_alive("after a local switch", listed=True)),
+    (1.0, step_not_rerun("local switch")),
+    (1.0, step_undo("local switch", "1k")),
 ]
 bpy.app.timers.register(driver, first_interval=2.0)

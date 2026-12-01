@@ -28,7 +28,7 @@ class PHA_OT_resolution_switch(bpy.types.Operator):
     bl_idname = "pha.resolution_switch"
     bl_label = "Swap texture resolution"
     bl_description = "Choose between the available texture resolutions for this asset and download its files if needed"
-    bl_options = set()
+    bl_options = {"UNDO"}
 
     res: bpy.props.StringProperty()
     asset_id: bpy.props.StringProperty()
